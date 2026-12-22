@@ -1,3 +1,63 @@
+<script lang="ts" module>
+  import type { Position as ModPosition } from "$lib/api";
+  import type { PosGroupBy as ModGroupBy } from "$lib/stores";
+
+  export interface Row {
+    p: ModPosition;
+    i: number;
+  }
+  export interface DayGroup {
+    date: string;
+    rows: Row[];
+  }
+
+  /** The date a position's day band keys off, in the current mode --
+   *  falling back the same way either direction: a carry-in has no entry
+   *  date to group by, and a position with no exits yet has no exit date. */
+  function groupDate(p: ModPosition, groupBy: ModGroupBy): string {
+    return groupBy === "entry" ? (p.open_date ?? p.exit_date ?? "") : (p.exit_date ?? p.open_date ?? "");
+  }
+
+  /** Time of the position's last exit leg, "" if it has none. */
+  export function exitTime(p: ModPosition): string {
+    return p.exit_legs[p.exit_legs.length - 1]?.trade_time ?? "";
+  }
+
+  /** The time-of-day a position is ordered by inside its day band: the same
+   *  event groupDate() keys the band off (entry -> open time, exit -> last
+   *  exit leg's time), including its fallbacks, so the order always agrees
+   *  with the band's own date. */
+  function groupTime(p: ModPosition, groupBy: ModGroupBy): string {
+    const byExit = groupBy === "exit" ? p.exit_date !== null : p.open_date === null;
+    return (byExit ? exitTime(p) : p.open_time) ?? "";
+  }
+
+  /** Day bands, same as the ledger's. `positions` arrives most-recent-
+   *  activity-first, which only clusters same-day rows together in exit
+   *  mode -- entry mode re-sorts by open date first so same-day opens land
+   *  adjacent too. Indexes are assigned after sorting so expand/collapse
+   *  state (keyed by index) stays unique. Exported so a page can walk the
+   *  rows in exactly the order this table shows them (e.g. the side panel's
+   *  previous/next). */
+  export function groupPositionsByDay(positions: ModPosition[], groupBy: ModGroupBy): DayGroup[] {
+    const ordered =
+      groupBy === "entry"
+        ? [...positions].sort((a, b) => groupDate(b, groupBy).localeCompare(groupDate(a, groupBy)))
+        : positions;
+    const groups: DayGroup[] = [];
+    ordered.forEach((p, i) => {
+      const date = groupDate(p, groupBy);
+      const last = groups.at(-1);
+      if (last && last.date === date) last.rows.push({ p, i });
+      else groups.push({ date, rows: [{ p, i }] });
+    });
+    // Latest first inside each band. Array#sort is stable, so ties (and
+    // positions with no time at all) keep their incoming order.
+    for (const g of groups) g.rows.sort((a, b) => groupTime(b.p, groupBy).localeCompare(groupTime(a.p, groupBy)));
+    return groups;
+  }
+</script>
+
 <script lang="ts">
   /**
    * Round-trip positions, one row per position with its entry/exit legs
@@ -26,8 +86,30 @@
     positions: Position[];
     currency?: string;
     groupBy?: PosGroupBy;
+    /** When set, a plain click on a ticker calls this instead of opening the
+     *  detail page in a new tab -- Cmd/Ctrl/Shift/middle-click still follow
+     *  the link, so the full page is always one modifier away. */
+    onOpen?: (p: Position) => void;
+    /** positionDetailParams(p).toString() of the row to highlight, e.g. the
+     *  one the side panel is showing. */
+    selectedKey?: string | null;
   }
-  let { positions, currency = "USD", groupBy = "exit" }: Props = $props();
+  let { positions, currency = "USD", groupBy = "exit", onOpen, selectedKey = null }: Props = $props();
+
+  function openInPanel(e: MouseEvent, p: Position) {
+    e.stopPropagation();
+    if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onOpen(p);
+  }
+
+  // Keep the highlighted row on screen as the panel steps through rows
+  // with the keyboard.
+  let tableEl = $state<HTMLTableElement>();
+  $effect(() => {
+    if (!selectedKey || !tableEl) return;
+    tableEl.querySelector(`tr[data-pos-key="${CSS.escape(selectedKey)}"]`)?.scrollIntoView({ block: "nearest" });
+  });
 
   let expanded = $state<Set<number>>(new Set());
   function toggle(i: number) {
@@ -64,56 +146,7 @@
     return { label: "Open (Full)", cls: "full", carryIn };
   }
 
-  interface Row {
-    p: Position;
-    i: number;
-  }
-  interface DayGroup {
-    date: string;
-    rows: Row[];
-  }
-
-  /** The date a position's day band keys off, in the current mode --
-   *  falling back the same way either direction: a carry-in has no entry
-   *  date to group by, and a position with no exits yet has no exit date. */
-  function groupDate(p: Position): string {
-    return groupBy === "entry" ? (p.open_date ?? p.exit_date ?? "") : (p.exit_date ?? p.open_date ?? "");
-  }
-
-  /** The time-of-day a position is ordered by inside its day band: the same
-   *  event groupDate() keys the band off (entry -> open time, exit -> last
-   *  exit leg's time), including its fallbacks, so the order always agrees
-   *  with the band's own date. */
-  function exitTime(p: Position): string {
-    return p.exit_legs[p.exit_legs.length - 1]?.trade_time ?? "";
-  }
-  function groupTime(p: Position): string {
-    const byExit = groupBy === "exit" ? p.exit_date !== null : p.open_date === null;
-    return (byExit ? exitTime(p) : p.open_time) ?? "";
-  }
-
-  /** Day bands, same as the ledger's. `positions` arrives most-recent-
-   *  activity-first, which only clusters same-day rows together in exit
-   *  mode -- entry mode re-sorts by open date first so same-day opens land
-   *  adjacent too. Indexes are assigned after sorting so expand/collapse
-   *  state (keyed by index) stays unique. */
-  const displayGroups = $derived.by(() => {
-    const ordered =
-      groupBy === "entry"
-        ? [...positions].sort((a, b) => groupDate(b).localeCompare(groupDate(a)))
-        : positions;
-    const groups: DayGroup[] = [];
-    ordered.forEach((p, i) => {
-      const date = groupDate(p);
-      const last = groups.at(-1);
-      if (last && last.date === date) last.rows.push({ p, i });
-      else groups.push({ date, rows: [{ p, i }] });
-    });
-    // Latest first inside each band. Array#sort is stable, so ties (and
-    // positions with no time at all) keep their incoming order.
-    for (const g of groups) g.rows.sort((a, b) => groupTime(b.p).localeCompare(groupTime(a.p)));
-    return groups;
-  });
+  const displayGroups = $derived(groupPositionsByDay(positions, groupBy));
 
   /** Symbol, Status, Side, Qty + Price/Amount/Comm./Order ID + Realized P&L etc. */
   const totalCols = 15;
@@ -193,7 +226,7 @@
       <SegToggle options={GAP_OPTIONS} active={gapFilter} onChange={(v) => (gapFilter = v as GapFilter)} />
     </div>
     <div class="scroll">
-      <table>
+      <table bind:this={tableEl}>
         <thead>
           <tr>
             <th class="chev-col"></th>
@@ -230,10 +263,13 @@
             {@const isExpanded = expanded.has(i)}
             {@const entryAmount = grossAmount(p.entry_price, p.quantity, p.direction === "short" ? "SELL" : "BUY")}
             {@const status = statusInfo(p)}
+            {@const posKey = positionDetailParams(p).toString()}
             <tr
               class="pos-row"
               class:open={p.is_open}
               class:expanded={isExpanded}
+              class:selected={selectedKey === posKey}
+              data-pos-key={posKey}
               onclick={() => canExpand && toggle(i)}
             >
               <td>
@@ -249,7 +285,7 @@
                   href="/positions/detail?{positionDetailParams(p)}"
                   target="_blank"
                   rel="noopener"
-                  onclick={(e) => e.stopPropagation()}
+                  onclick={(e) => openInPanel(e, p)}
                 >
                   {p.symbol}
                 </a>
@@ -497,6 +533,17 @@
   }
   tr.pos-row.open td {
     background: var(--surface-04);
+  }
+  tr.pos-row {
+    /* Clears the sticky page header when scrolled into view. */
+    scroll-margin-top: 110px;
+  }
+  tr.pos-row.selected td,
+  tr.pos-row.selected:hover td {
+    background: var(--accent-bg);
+  }
+  tr.pos-row.selected td:first-child {
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .chev {

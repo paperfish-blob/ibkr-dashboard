@@ -9,12 +9,13 @@
   import AdvancedFilters from "$lib/components/AdvancedFilters.svelte";
   import IndexBenchmark from "$lib/components/IndexBenchmark.svelte";
   import StreakFlow, { type StreakRun } from "$lib/components/StreakFlow.svelte";
-  import PositionsTable from "$lib/components/PositionsTable.svelte";
+  import PositionsTable, { groupPositionsByDay } from "$lib/components/PositionsTable.svelte";
+  import PositionSidePanel from "$lib/components/PositionSidePanel.svelte";
   import SkeletonCard from "$lib/components/SkeletonCard.svelte";
   import AlertBar from "$lib/components/AlertBar.svelte";
   import PeriodPicker from "$lib/components/PeriodPicker.svelte";
   import { fmtMoney, num, toneOf } from "$lib/format";
-  import { api, type OHLCVBar, type Position } from "$lib/api";
+  import { api, findPositionByParams, positionDetailParams, type OHLCVBar, type Position } from "$lib/api";
   import {
     positions,
     positionsLoading,
@@ -340,6 +341,32 @@
 
   const streakRuns = $derived(buildStreakRuns(filtered, $posGroupBy, $posStreakIncludePartial));
 
+  // Side panel: which position it shows, by its detail-page key rather than
+  // the object itself -- positions are replaced on every poll, and a key
+  // survives that, plus filter and grouping changes.
+  let panelKey = $state<string | null>(null);
+  const keyOf = (p: Position) => positionDetailParams(p).toString();
+  // The table's own on-screen order, so previous/next walk the rows exactly
+  // as they're shown.
+  const tableOrder = $derived(groupPositionsByDay(filtered, $posGroupBy).flatMap((g) => g.rows.map((r) => r.p)));
+  const panelIndex = $derived(panelKey === null ? -1 : tableOrder.findIndex((p) => keyOf(p) === panelKey));
+  // Still shown after a filter change hides its row -- it just drops out of
+  // previous/next until it's back in the list.
+  const panelPosition = $derived.by((): Position | null => {
+    if (panelKey === null) return null;
+    if (panelIndex >= 0) return tableOrder[panelIndex];
+    return $positions ? (findPositionByParams($positions.positions, new URLSearchParams(panelKey)) ?? null) : null;
+  });
+  // Gone from the data entirely (e.g. a different period loaded) -- nothing
+  // left to show.
+  $effect(() => {
+    if (panelKey !== null && $positions && !panelPosition) panelKey = null;
+  });
+  function stepPanel(delta: 1 | -1) {
+    const next = tableOrder[panelIndex + delta];
+    if (panelIndex >= 0 && next) panelKey = keyOf(next);
+  }
+
   async function handleRefresh() {
     refreshing = true;
     try {
@@ -449,13 +476,29 @@
       }}
     />
     <div class="gap"></div>
-    <PositionsTable positions={filtered} {currency} groupBy={$posGroupBy} />
+    <PositionsTable
+      positions={filtered}
+      {currency}
+      groupBy={$posGroupBy}
+      onOpen={(p) => (panelKey = keyOf(p))}
+      selectedKey={panelKey}
+    />
   {:else}
     <div class="panel-empty">
       Could not load positions. Check that the backend is running on port 9001.
     </div>
   {/if}
 </div>
+
+{#if panelPosition}
+  <PositionSidePanel
+    position={panelPosition}
+    index={panelIndex}
+    count={tableOrder.length}
+    onClose={() => (panelKey = null)}
+    onStep={stepPanel}
+  />
+{/if}
 
 <style>
   .page {
