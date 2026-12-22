@@ -19,10 +19,10 @@
 
   const NAV: NavItem[] = [
     {
-      label: "Overview",
+      label: "Transactions Overview",
       path: "/",
       href: "/?reset=1",
-      keywords: ["overview", "home", "dashboard", "summary"],
+      keywords: ["transactions overview", "overview", "home", "dashboard", "summary"],
       icon: "M2 12l4-5 3 3 5-6M2 14h12",
     },
     {

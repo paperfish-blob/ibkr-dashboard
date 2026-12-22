@@ -9,7 +9,7 @@
   // this nav, rather than carrying over whatever was last left set --
   // `reset=1` is each page's own signal to do that (see its +page.svelte).
   const nav = [
-    { href: "/?reset=1", path: "/", label: "Overview" },
+    { href: "/?reset=1", path: "/", label: "Transactions Overview" },
     { href: "/transactions?reset=1", path: "/transactions", label: "Transactions" },
     { href: "/positions/overview?reset=1", path: "/positions/overview", label: "Positions Overview" },
     { href: "/positions?filter=closed&groupBy=entry&reset=1", path: "/positions", label: "Positions" },

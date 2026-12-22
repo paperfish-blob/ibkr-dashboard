@@ -100,12 +100,12 @@
   });
 </script>
 
-<svelte:head><title>Overview · IBKR Realized P&L</title></svelte:head>
+<svelte:head><title>Transactions Overview · IBKR Realized P&L</title></svelte:head>
 
 <div class="page">
   <PageHeader
     eyebrow="Account performance · Realized P&L"
-    title="Overview"
+    title="Transactions Overview"
     sticky
     onRefresh={handleRefresh}
     {refreshing}
