@@ -80,10 +80,25 @@
   // Clicking a transaction row pins a price line on the chart at that leg's
   // fill price -- click again (or switch position) to clear it.
   let selectedTx = $state<{ kind: "entry" | "exit"; n: number } | null>(null);
+  // Side panel only: hovering an order anywhere (a sell-bar block, a
+  // price-strip mark, a table row) previews it -- its table row lights up
+  // and the chart draws its price line -- until the pointer leaves. A click
+  // still pins it as the selection.
+  let hoveredTx = $state<{ kind: "entry" | "exit"; n: number } | null>(null);
   $effect(() => {
     void posKey;
     selectedTx = null;
+    hoveredTx = null;
   });
+  function hoverTx(kind: "entry" | "exit", n: number) {
+    hoveredTx = { kind, n };
+  }
+  function unhoverTx(kind: "entry" | "exit", n: number) {
+    if (hoveredTx?.kind === kind && hoveredTx?.n === n) hoveredTx = null;
+  }
+  /** What the chart's price line shows: a hovered order's preview, else the
+   *  selected one. */
+  const chartTx = $derived(layout === "panel" && hoveredTx ? hoveredTx : selectedTx);
   function toggleSelectedTx(kind: "entry" | "exit", n: number) {
     selectedTx = selectedTx?.kind === kind && selectedTx?.n === n ? null : { kind, n };
   }
@@ -145,8 +160,9 @@
   });
 
   const selectedMarker = $derived.by(() => {
-    if (!selectedTx) return null;
-    const row = txRows.find((r) => r.kind === selectedTx!.kind && r.n === selectedTx!.n);
+    const tx = chartTx;
+    if (!tx) return null;
+    const row = txRows.find((r) => r.kind === tx.kind && r.n === tx.n);
     if (!row || row.leg.price === null) return null;
     const rawPrice = num(row.leg.price);
     const adjPrice = splitAdjustedPrice(rawPrice, row.leg.trade_date, splits);
@@ -158,7 +174,7 @@
     const adjusted = Math.abs(adjPrice - rawPrice) > 0.0001;
     return {
       price: adjPrice,
-      label: `${selectedTx.kind === "entry" ? "Entry" : "Exit"} ${selectedTx.n} · ${fmtPriceLike(adjPrice, position.currency, 4)}${adjusted ? " (split-adj.)" : ""}`,
+      label: `${tx.kind === "entry" ? "Entry" : "Exit"} ${tx.n} · ${fmtPriceLike(adjPrice, position.currency, 4)}${adjusted ? " (split-adj.)" : ""}`,
       color: sideClass(row.leg.buy_sell) === "sell" ? "#ef4444" : "#5b6cff",
     };
   });
@@ -513,6 +529,24 @@
   function isSelected(r: TxRow) {
     return selectedTx?.kind === r.kind && selectedTx?.n === r.n;
   }
+  function isHovered(r: TxRow) {
+    return hoveredTx?.kind === r.kind && hoveredTx?.n === r.n;
+  }
+
+  // The sell bar's tooltip, anchored over the hovered (or focused) block --
+  // measured from the block itself, since flex sizes it with the gaps
+  // taken out, and kept inside the card at either end.
+  const TIP_W = 214;
+  let tipAnchor = $state<{ x: number; w: number } | null>(null);
+  function enterBlock(e: Event, row: TxRow) {
+    const el = e.currentTarget as HTMLElement;
+    tipAnchor = { x: el.offsetLeft + el.offsetWidth / 2, w: el.parentElement?.clientWidth ?? 0 };
+    hoverTx(row.kind, row.n);
+  }
+  function leaveBlock(row: TxRow) {
+    tipAnchor = null;
+    unhoverTx(row.kind, row.n);
+  }
   function stepPanelTx(delta: 1 | -1) {
     const rows = displayRows;
     if (!rows.length) return;
@@ -535,6 +569,16 @@
     const l = exitRows.filter((r) => r.pnl < 0);
     return { qty: l.reduce((a, r) => a + r.qty, 0), pnl: l.reduce((a, r) => a + r.pnl, 0) };
   });
+  const blockTip = $derived.by(() => {
+    const h = hoveredTx;
+    if (!tipAnchor || !h || h.kind !== "exit") return null;
+    const row = exitRows.find((r) => r.n === h.n);
+    if (!row) return null;
+    const left = Math.max(-8, Math.min(tipAnchor.w - TIP_W + 8, tipAnchor.x - TIP_W / 2));
+    const share = row.leg.pct_of_position !== null ? num(row.leg.pct_of_position) : peakQty ? (row.qty / peakQty) * 100 : null;
+    return { row, left, arrow: tipAnchor.x - left, share };
+  });
+
   const bestWorst = $derived.by(() => {
     const priced = exitRows.filter((r) => r.price !== null);
     if (priced.length < 2) return null;
@@ -876,25 +920,56 @@
             {#if losers.qty}<span class="neg">{money(losers.pnl)} on {fmtQty(losers.qty)} sh{peakQty ? ` (${Math.round((losers.qty / peakQty) * 100)}%)` : ""}</span>{/if}
           </div>
         {/if}
-        <div class="blocks">
-          {#each sellBlocks as b (b.key)}
-            {#if b.row}
-              {@const row = b.row}
-              <button
-                type="button"
-                class="block tx-pick {b.tone}"
-                class:dim={selectedTx !== null && !isSelected(row)}
-                class:on={isSelected(row)}
-                style="flex: {b.pct} 1 0px"
-                title={b.title}
-                aria-label={b.title}
-                aria-pressed={isSelected(row)}
-                onclick={() => toggleSelectedTx(row.kind, row.n)}>{#if b.text}<span>{b.text}</span>{/if}</button
-              >
-            {:else}
-              <span class="block open" style="flex: {b.pct} 1 0px" title={b.title}>{#if b.text}<span>{b.text}</span>{/if}</span>
-            {/if}
-          {/each}
+        <div class="blocks-wrap">
+          <div class="blocks">
+            {#each sellBlocks as b (b.key)}
+              {#if b.row}
+                {@const row = b.row}
+                <button
+                  type="button"
+                  class="block tx-pick {b.tone}"
+                  class:dim={hoveredTx ? !isHovered(row) : selectedTx !== null && !isSelected(row)}
+                  class:lift={isHovered(row)}
+                  class:on={isSelected(row)}
+                  style="flex: {b.pct} 1 0px"
+                  aria-label={b.title}
+                  aria-pressed={isSelected(row)}
+                  onmouseenter={(e) => enterBlock(e, row)}
+                  onmouseleave={() => leaveBlock(row)}
+                  onfocus={(e) => enterBlock(e, row)}
+                  onblur={() => leaveBlock(row)}
+                  onclick={() => toggleSelectedTx(row.kind, row.n)}>{#if b.text}<span>{b.text}</span>{/if}</button
+                >
+              {:else}
+                <span class="block open" style="flex: {b.pct} 1 0px" title={b.title}>{#if b.text}<span>{b.text}</span>{/if}</span>
+              {/if}
+            {/each}
+          </div>
+          {#if blockTip}
+            {@const t = blockTip.row}
+            <div class="tip" role="tooltip" style="left:{blockTip.left}px; width:{TIP_W}px">
+              <div class="tip-top">
+                <span class="tip-chip {toneOf(t.pnl)}">{t.tag}</span>
+                {sideLabel(t.leg.buy_sell)} · {dayTitle(t.leg.trade_date)}{t.leg.trade_time ? `, ${t.leg.trade_time}` : ""}
+              </div>
+              <div class="tip-main">{fmtQty(t.qty)} sh @ {t.price !== null ? px(t.price, 4) : EM_DASH}</div>
+              <div class="tip-pnl">
+                <b class={toneOf(t.pnl)}>{money(t.pnl)}</b>{t.vsEntry !== null ? ` · ${fmtPct(t.vsEntry)} vs entry` : ""}
+              </div>
+              {#if blockTip.share !== null || t.held !== null}
+                <div class="tip-sub">
+                  {[
+                    blockTip.share !== null ? `${blockTip.share.toFixed(1)}% of the position` : "",
+                    t.held !== null ? `${fmtQty(t.held)} held after` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              {/if}
+              <div class="tip-hint">{isSelected(t) ? "Click to clear the mark" : "Click to mark it on the chart"}</div>
+              <span class="tip-arrow" style="left:{blockTip.arrow}px"></span>
+            </div>
+          {/if}
         </div>
         {#if bestWorst}
           <p class="g-note">
@@ -910,7 +985,16 @@
 
     {#if priceStrip}
       <div class="g-sec">
-        <span class="g-lbl">Your prices within the {priceStrip.span} range</span>
+        <!-- The range sits on the title line, not under the strip's ends,
+             where an entry near the low or high would land on top of it. -->
+        <div class="g-head">
+          <span class="g-lbl">Your prices within the {priceStrip.span} range</span>
+          <span
+            class="g-range"
+            title="Low {px(priceStrip.lo)}{priceStrip.loPct !== null ? ` (${fmtPct(priceStrip.loPct)} vs entry)` : ''} · High {px(priceStrip.hi)}{priceStrip.hiPct !== null ? ` (${fmtPct(priceStrip.hiPct)} vs entry)` : ''}"
+            >{px(priceStrip.lo)} – {px(priceStrip.hi)}</span
+          >
+        </div>
         <div class="strip">
           <div
             class="strip-track"
@@ -924,19 +1008,23 @@
           {/if}
           {#each priceStrip.marks as m (m.row.tag)}
             {@const on = isSelected(m.row)}
+            {@const hov = isHovered(m.row)}
             <button
               type="button"
               class="strip-mark tx-pick {m.row.kind === 'entry' ? 'entry' : toneOf(m.row.pnl)}"
-              class:labeled={m.showLabel || on}
+              class:labeled={m.showLabel || on || hov}
               class:on
+              class:hov
               style="left:{m.left}%"
               title="{m.row.tag} · {px(m.row.price!, 4)}"
               aria-label="{m.row.tag} at {px(m.row.price!, 4)}"
-              onclick={() => toggleSelectedTx(m.row.kind, m.row.n)}>{m.showLabel || on ? m.row.tag : ""}</button
+              onmouseenter={() => hoverTx(m.row.kind, m.row.n)}
+              onmouseleave={() => unhoverTx(m.row.kind, m.row.n)}
+              onfocus={() => hoverTx(m.row.kind, m.row.n)}
+              onblur={() => unhoverTx(m.row.kind, m.row.n)}
+              onclick={() => toggleSelectedTx(m.row.kind, m.row.n)}>{m.showLabel || on || hov ? m.row.tag : ""}</button
             >
           {/each}
-          <span class="strip-end lo">{px(priceStrip.lo)}{priceStrip.loPct !== null ? ` (${fmtPct(priceStrip.loPct)})` : ""}</span>
-          <span class="strip-end hi">{px(priceStrip.hi)}{priceStrip.hiPct !== null ? ` (${fmtPct(priceStrip.hiPct)})` : ""}</span>
         </div>
       </div>
     {/if}
@@ -979,8 +1067,11 @@
           id={txRowId(r.kind, r.n)}
           class="tt-row tx-row"
           class:selected={on}
+          class:previewed={!on && isHovered(r)}
           role="row"
           tabindex="-1"
+          onmouseenter={() => hoverTx(r.kind, r.n)}
+          onmouseleave={() => unhoverTx(r.kind, r.n)}
           onclick={() => toggleSelectedTx(r.kind, r.n)}
           onkeydown={(e) => e.key === "Enter" && toggleSelectedTx(r.kind, r.n)}
         >
@@ -1041,7 +1132,7 @@
 {:else}
   <div class="split">
     <div class="col">
-      <div class="panel">{@render glance()}</div>
+      <div class="panel glance-panel">{@render glance()}</div>
       <div class="panel">{@render txTable()}</div>
     </div>
     <div class="col col-charts">
@@ -1404,6 +1495,109 @@
   .block.dim {
     opacity: 0.45;
   }
+  .block {
+    transition:
+      transform 0.12s,
+      box-shadow 0.12s,
+      opacity 0.12s;
+  }
+  .block.lift {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(var(--ink-rgb), 0.25);
+  }
+  .block.lift.on {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--ink),
+      0 4px 10px rgba(var(--ink-rgb), 0.25);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .block {
+      transition: none;
+    }
+    .block.lift {
+      transform: none;
+    }
+  }
+
+  /* The sell bar's tooltip: dark, above the hovered block. */
+  .blocks-wrap {
+    position: relative;
+  }
+  /* The tooltip can be taller than the space above the bar inside the
+     card, so this card doesn't clip -- nothing else in it overflows. */
+  .glance-panel {
+    overflow: visible;
+  }
+  .tip {
+    position: absolute;
+    bottom: 32px;
+    z-index: 5;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--ink);
+    color: var(--on-ink);
+    box-shadow: 0 8px 24px rgba(var(--ink-rgb), 0.28);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .tip-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-2xs);
+    opacity: 0.75;
+  }
+  .tip-chip {
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-weight: var(--weight-bold);
+    color: #fff;
+    background: var(--dim-45);
+  }
+  .tip-chip.pos {
+    background: var(--up);
+  }
+  .tip-chip.neg {
+    background: var(--dn);
+  }
+  .tip-main {
+    font-size: var(--text-md);
+    font-weight: var(--weight-bold);
+  }
+  .tip-pnl {
+    font-size: var(--text-xs);
+  }
+  .tip-pnl b.pos {
+    color: #4ade80;
+  }
+  .tip-pnl b.neg {
+    color: #f87171;
+  }
+  .tip-sub {
+    font-size: var(--text-2xs);
+    opacity: 0.75;
+  }
+  .tip-hint {
+    margin-top: 2px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: var(--text-2xs);
+    opacity: 0.6;
+  }
+  .tip-arrow {
+    position: absolute;
+    bottom: -5px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    background: var(--ink);
+    transform: rotate(45deg);
+  }
   .block.on {
     box-shadow:
       0 0 0 2px var(--surface),
@@ -1496,19 +1690,22 @@
       0 0 0 4px var(--ink);
     z-index: 1;
   }
-  .strip-end {
-    position: absolute;
-    top: 34px;
+  .strip-mark.hov:not(.on) {
+    box-shadow: 0 2px 6px rgba(var(--ink-rgb), 0.25);
+    z-index: 1;
+  }
+  .g-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .g-range {
     font-size: var(--text-2xs);
     color: var(--dim-55);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-  }
-  .strip-end.lo {
-    left: -14px;
-  }
-  .strip-end.hi {
-    right: -14px;
+    cursor: help;
   }
 
   /* ── Transactions table ── */
@@ -1611,6 +1808,10 @@
   }
   .tt-row.tx-row:hover {
     background: var(--surface-02);
+  }
+  .tt-row.tx-row.previewed {
+    background: var(--accent-bg);
+    box-shadow: inset 3px 0 0 rgba(91, 108, 255, 0.45);
   }
   .tt-row.tx-row.selected {
     background: var(--accent-bg);
