@@ -8,8 +8,11 @@
   import type { Snippet } from "svelte";
 
   interface Props {
-    eyebrow: string;
-    title: string;
+    eyebrow?: string;
+    title?: string;
+    /** In place of the eyebrow and title, e.g. a detail page's breadcrumb
+     *  when its body draws its own heading. */
+    left?: Snippet;
     /** A quiet line under the title, e.g. a symbol's sector/industry --
      *  identifying detail about the thing the page is showing, not a
      *  second piece of data to scan for separately. */
@@ -27,6 +30,7 @@
   let {
     eyebrow,
     title,
+    left,
     subtitle,
     marginBottom = "24px",
     sticky = false,
@@ -37,6 +41,8 @@
   }: Props = $props();
 
   function handleKeydown(e: KeyboardEvent) {
+    // Already handled -- e.g. Escape closing a menu inside the page.
+    if (e.defaultPrevented) return;
     if (e.key === "Escape") onClose?.();
   }
 </script>
@@ -45,11 +51,15 @@
 
 <div class="hd" class:sticky style="margin-bottom:{marginBottom}">
   <div class="hd-left">
-    <div class="title-stack">
-      <div class="eyebrow">{eyebrow}</div>
-      <h1>{title}</h1>
-      {#if subtitle}<div class="subtitle">{@render subtitle()}</div>{/if}
-    </div>
+    {#if left}
+      {@render left()}
+    {:else}
+      <div class="title-stack">
+        <div class="eyebrow">{eyebrow}</div>
+        <h1>{title}</h1>
+        {#if subtitle}<div class="subtitle">{@render subtitle()}</div>{/if}
+      </div>
+    {/if}
   </div>
 
   <div class="hd-right">

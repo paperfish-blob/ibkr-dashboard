@@ -1,15 +1,18 @@
+<script lang="ts" module>
+  /** Below this width (the side panel's, or the window's on the detail
+   *  page) the view drops to one column. */
+  export const TWO_COLUMN_WIDTH = 1100;
+</script>
+
 <script lang="ts">
   /**
-   * One position's stats, entry/exit transactions and charts (QQQ above the
-   * symbol's own daily chart) -- the body of the position detail page, shared
-   * with the Positions page's side panel so both always show the same thing.
-   *
-   * `layout="page"` is the detail page's two columns (stats + transactions
-   * beside the charts, QQQ above the daily chart). `layout="panel"` is the
-   * side panel's own two columns: an at-a-glance card and a transactions
-   * table on the left, the daily chart and QQQ stacked on the right, zoomed
-   * to the trade with the held days shaded. `columns={1}` (a narrow panel)
-   * stacks it, charts first and a little shorter so they stay in view.
+   * One position: a header (symbol, badges, dates, P&L), then an at-a-glance
+   * card and a transactions table on the left, the daily chart and QQQ with
+   * its breadth strips stacked on the right, zoomed to the trade with the
+   * held days shaded. The single body of both the Positions page's side
+   * panel and the /positions/detail page, so both always show the same
+   * thing. `columns={1}` (a narrow panel or window) stacks it, charts first
+   * and a little shorter so they stay in view.
    */
   import { untrack } from "svelte";
   import SkeletonCard from "./SkeletonCard.svelte";
@@ -23,7 +26,6 @@
   } from "$lib/stores";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
-    fmtFullDate,
     fmtMoney,
     fmtPriceLike,
     fmtQty,
@@ -35,7 +37,7 @@
     EM_DASH,
     fmtDay,
   } from "$lib/format";
-  import { exitSummary, fmtPct, legColor, legTag, priceMovePct, sessionTag } from "$lib/positionStats";
+  import { exitSummary, fmtPct, holdText, legColor, legTag, priceMovePct, sessionTag } from "$lib/positionStats";
   import {
     api,
     positionDetailParams,
@@ -50,33 +52,36 @@
 
   interface Props {
     position: Position;
-    layout?: "page" | "panel";
-    /** The panel layout's column count -- the side panel picks it from its
-     *  own width. */
+    /** Two columns, or one stacked (charts first) -- the caller picks it
+     *  from its own width against TWO_COLUMN_WIDTH. */
     columns?: 1 | 2;
-    /** Sector/industry, fetched here and handed back up for the caller's
-     *  own header. */
-    companyInfo?: CompanyInfoResult | null;
   }
-  let { position, layout = "page", columns = 2, companyInfo = $bindable(null) }: Props = $props();
-  const oneCol = $derived(layout === "panel" && columns === 1);
-  // Market breadth under the side panel's QQQ chart: % of US stocks above
-  // their 50- and 200-day averages.
+  let { position, columns = 2 }: Props = $props();
+  const oneCol = $derived(columns === 1);
+  // Market breadth under the QQQ chart: % of US stocks above their 50- and
+  // 200-day averages.
   const BREADTH_MAS = [50, 200];
 
-  // Two-column panel: the charts column is sticky beside the transactions,
-  // so it has to fit the panel's height or its bottom (the ABV/200 strip)
-  // sits below the fold. Its charts shrink together, down to FIT_MIN_SCALE,
-  // until the whole column fits under the header; past that, the column
-  // scrolls up until its bottom shows and sticks there instead (stickyTop).
+  // Sector/industry for the header's subtitle.
+  let companyInfo = $state<CompanyInfoResult | null>(null);
+
+  // Two columns: the charts column is sticky beside the transactions, so it
+  // has to fit the scroller's height (the side panel's body, or the window
+  // on the detail page) or its bottom (the ABV/200 strip) sits below the
+  // fold. Its charts shrink together, down to FIT_MIN_SCALE, until the whole
+  // column fits; past that, the column scrolls up until its bottom shows and
+  // sticks there instead (stickyTop).
   const FULL = { daily: 340, qqq: 200, strip: 90 };
   const FIT_MIN_SCALE = 0.6;
   const FIT_BOTTOM_GAP = 20;
+  /** Room above the charts once they stick to the window's top edge -- the
+   *  side panel's own body already has padding there. */
+  const WINDOW_STICKY_GAP = 16;
   let splitEl: HTMLDivElement | undefined = $state();
   let chartsEl: HTMLDivElement | undefined = $state();
   let fitScale = $state(1);
   let stickyTop = $state(0);
-  const fit = $derived(oneCol || layout !== "panel" ? 1 : fitScale);
+  const fit = $derived(oneCol ? 1 : fitScale);
   const dailyH = $derived(oneCol ? 260 : Math.round(FULL.daily * fit));
   const qqqH = $derived(oneCol ? 150 : Math.round(FULL.qqq * fit));
   const stripH = $derived(oneCol ? 76 : Math.round(FULL.strip * fit));
@@ -90,14 +95,18 @@
   }
 
   $effect(() => {
-    if (layout !== "panel" || oneCol || !splitEl || !chartsEl) {
+    if (oneCol || !splitEl || !chartsEl) {
       stickyTop = 0;
       return;
     }
     const split = splitEl;
     const charts = chartsEl;
+    // No scrolling ancestor: the page itself scrolls, in the window.
     const scroller = scrollParent(split);
-    if (!scroller) return;
+    const view = scroller
+      ? () => ({ top: scroller.getBoundingClientRect().top, scrolled: scroller.scrollTop, height: scroller.clientHeight })
+      : () => ({ top: 0, scrolled: window.scrollY, height: window.innerHeight });
+    const gap = scroller ? 0 : WINDOW_STICKY_GAP;
     const measure = () => {
       // Everything in the column but the resizable chart bodies -- toolbars,
       // gaps, axes -- is fixed, so it's measured, not guessed.
@@ -105,21 +114,25 @@
       const flexNow = dailyH + (showIndex ? qqqH : 0) + strips * stripH;
       const flexFull = FULL.daily + (showIndex ? FULL.qqq : 0) + strips * FULL.strip;
       const overhead = charts.offsetHeight - flexNow;
-      const splitTop =
-        split.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-      const avail = scroller.clientHeight - splitTop - FIT_BOTTOM_GAP;
+      const v = view();
+      const splitTop = split.getBoundingClientRect().top - v.top + v.scrolled;
+      const avail = v.height - splitTop - FIT_BOTTOM_GAP;
       const next = Math.min(1, Math.max(FIT_MIN_SCALE, (avail - overhead) / flexFull));
       if (Math.abs(next - fitScale) > 0.005) fitScale = next;
-      stickyTop = Math.min(0, scroller.clientHeight - charts.offsetHeight - FIT_BOTTOM_GAP);
+      stickyTop = Math.min(gap, v.height - charts.offsetHeight - FIT_BOTTOM_GAP);
     };
     // Untracked: the heights this sets change the column's size, which the
     // observer below picks up -- the effect itself only reruns for a new
     // layout or element.
     untrack(measure);
     const ro = new ResizeObserver(measure);
-    ro.observe(scroller);
+    ro.observe(scroller ?? document.documentElement);
     ro.observe(charts);
-    return () => ro.disconnect();
+    if (!scroller) window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   });
 
   /** Which position this is -- the object itself is replaced on every
@@ -148,14 +161,10 @@
     );
   });
 
-  const entryAmount = $derived(
-    grossAmount(position.entry_price, position.quantity, position.direction === "short" ? "SELL" : "BUY"),
-  );
-
   // Clicking a transaction row pins a price line on the chart at that leg's
   // fill price -- click again (or switch position) to clear it.
   let selectedTx = $state<{ kind: "entry" | "exit"; n: number } | null>(null);
-  // Side panel only: hovering an order anywhere (a sell-bar block, a
+  // Hovering an order anywhere (a sell-bar block, a
   // price-strip mark, a table row) previews it -- its table row lights up
   // and the chart draws its price line -- until the pointer leaves. A click
   // still pins it as the selection.
@@ -173,20 +182,9 @@
   }
   /** What the chart's price line shows: a hovered order's preview, else the
    *  selected one. */
-  const chartTx = $derived(layout === "panel" && hoveredTx ? hoveredTx : selectedTx);
+  const chartTx = $derived(hoveredTx ?? selectedTx);
   function toggleSelectedTx(kind: "entry" | "exit", n: number) {
     selectedTx = selectedTx?.kind === kind && selectedTx?.n === n ? null : { kind, n };
-  }
-  // Once a row is selected, Up/Down steps to the neighboring row -- txRows
-  // is already in the same newest-first order the list renders in, so
-  // "next in the array" is "down on screen".
-  function stepSelectedTx(delta: 1 | -1) {
-    if (!selectedTx) return;
-    const i = txRows.findIndex((r) => r.kind === selectedTx!.kind && r.n === selectedTx!.n);
-    const next = txRows[i + delta];
-    if (!next) return;
-    selectedTx = { kind: next.kind, n: next.n };
-    document.getElementById(txRowId(next.kind, next.n))?.scrollIntoView({ block: "nearest" });
   }
   function txRowId(kind: "entry" | "exit", n: number) {
     return `tx-row-${kind}-${n}`;
@@ -199,23 +197,12 @@
     if (e.defaultPrevented) return;
     // The side panel's resize handle uses Left/Right for its width.
     if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable], .resize-handle")) return;
-    // The side panel keeps Up/Down for stepping between positions, so its
-    // orders step with Left/Right instead -- through the table's own
-    // on-screen order, starting from the first row when none is selected.
-    if (layout === "panel") {
-      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      e.preventDefault();
-      stepPanelTx(e.key === "ArrowRight" ? 1 : -1);
-      return;
-    }
-    if (!selectedTx) return;
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      stepSelectedTx(1);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      stepSelectedTx(-1);
-    }
+    // The side panel keeps Up/Down for stepping between positions, so
+    // orders step with Left/Right -- through the table's own on-screen
+    // order, starting from the first row when none is selected.
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    stepTx(e.key === "ArrowRight" ? 1 : -1);
   }
   // A click anywhere outside a transaction row clears the selection -- the
   // row's own click (handled by toggleSelectedTx) already ran by the time
@@ -283,34 +270,14 @@
     return Math.min(MAX_LOOKBACK_DAYS, daysSinceOpen + MA200_WARMUP_DAYS);
   });
 
-  // Entry/exit fills plotted on the chart, colored the same as the
-  // transaction list's own buy/sell sides.
-  // Built from a string key so a positions poll that changes nothing hands
-  // the chart the same array, rather than a fresh one it would re-apply.
-  const tradeMarkersKey = $derived(
-    JSON.stringify(
-      txRows.map(({ kind, leg, n }) => {
-        const isSell = sideClass(leg.buy_sell) === "sell";
-        const pnl = num(leg.realized_pnl);
-        return {
-          time: leg.trade_date,
-          label: legTag(kind, n, pnl),
-          color: legColor(kind, isSell, pnl),
-          shape: isSell ? ("arrowDown" as const) : ("arrowUp" as const),
-          position: isSell ? ("aboveBar" as const) : ("belowBar" as const),
-        };
-      }),
-    ),
-  );
-  const tradeMarkers = $derived(
-    JSON.parse(tradeMarkersKey) as {
-      time: string;
-      label: string;
-      color: string;
-      shape: "arrowUp" | "arrowDown";
-      position: "aboveBar" | "belowBar";
-    }[],
-  );
+  /** A chart marker, colored the same as the transaction table's sides. */
+  type TradeMarker = {
+    time: string;
+    label: string;
+    color: string;
+    shape: "arrowUp" | "arrowDown";
+    position: "aboveBar" | "belowBar";
+  };
 
   // Default view: the trade's own entry-to-exit span (or to today, while
   // still open), padded a few weeks on each side for context -- not
@@ -320,14 +287,13 @@
   // handful of candles across the whole panel with no room for the MAs to
   // show a trend -- so the window is widened, centered on the trade's own
   // midpoint, to a floor of MIN_FOCUS_DAYS when the padded span comes in
-  // under that.
+  // under that -- about six weeks, so a trade held a day or two still
+  // opens on the trade itself; pan or zoom out for more history.
   const FOCUS_PADDING_DAYS = 20;
-  const MIN_FOCUS_DAYS = 120;
-  // The panel's charts open on the trade itself -- about six weeks for a
-  // trade held a day or two -- rather than the page's four-month floor;
-  // pan or zoom out for more history.
-  const PANEL_MIN_FOCUS_DAYS = 42;
-  const minFocusDays = $derived(layout === "panel" ? PANEL_MIN_FOCUS_DAYS : MIN_FOCUS_DAYS);
+  const MIN_FOCUS_DAYS = 42;
+  /** A selected row only zooms the chart when the default view spans more
+   *  than this -- otherwise the row's date is already in view. */
+  const ZOOM_ON_SELECT_DAYS = 120;
   const DAY_MS = 86_400_000;
   const focusRangeKey = $derived.by(() => {
     const dates = [...position.entry_legs, ...position.exit_legs].map((l) => l.trade_date);
@@ -340,7 +306,7 @@
     let fromMs = openMs - FOCUS_PADDING_DAYS * DAY_MS;
     let toMs = closeMs + FOCUS_PADDING_DAYS * DAY_MS;
 
-    const minSpanMs = minFocusDays * DAY_MS;
+    const minSpanMs = MIN_FOCUS_DAYS * DAY_MS;
     if (toMs - fromMs < minSpanMs) {
       const midMs = (openMs + closeMs) / 2;
       fromMs = midMs - minSpanMs / 2;
@@ -358,7 +324,7 @@
 
     return `${new Date(fromMs).toISOString().slice(0, 10)}|${new Date(toMs).toISOString().slice(0, 10)}`;
   });
-  // Same string-key trick as tradeMarkers: the chart re-applies its default
+  // Same string-key trick as tradeMarkers below: the chart re-applies its default
   // view whenever this object changes, so it must only change when the
   // window does -- not on every positions poll.
   const focusRange = $derived.by(() => {
@@ -499,45 +465,8 @@
   const qqqWindowChange = $derived(windowChange(qqqBars));
   const symbolWindowChange = $derived(windowChange(marketData?.ok ? marketData.bars : []));
 
-  /** Trading-day lookback, not calendar days -- 21/63/126/252 approximate a
-   *  month/quarter/half-year/year of sessions. Close enough for a summary
-   *  tile; not meant to match any vendor's own period math exactly. */
-  function pctChangeAt(bars: OHLCVBar[], tradingDaysBack: number): number | null {
-    if (bars.length < 2) return null;
-    const lastIdx = bars.length - 1;
-    const idx = lastIdx - tradingDaysBack;
-    if (idx < 0) return null;
-    const base = bars[idx].close;
-    if (base === 0) return null;
-    return ((bars[lastIdx].close - base) / base) * 100;
-  }
-  function pctChangeYTD(bars: OHLCVBar[]): number | null {
-    if (bars.length < 2) return null;
-    const lastYear = bars[bars.length - 1].time.slice(0, 4);
-    const idx = bars.findIndex((b) => b.time.slice(0, 4) === lastYear);
-    if (idx < 0) return null;
-    const base = bars[idx].close;
-    if (base === 0) return null;
-    return ((bars[bars.length - 1].close - base) / base) * 100;
-  }
-  const periodReturns = $derived.by(() => {
-    const bars = marketData?.bars ?? [];
-    return [
-      { key: "1D", value: pctChangeAt(bars, 1) },
-      { key: "5D", value: pctChangeAt(bars, 5) },
-      { key: "1M", value: pctChangeAt(bars, 21) },
-      { key: "3M", value: pctChangeAt(bars, 63) },
-      { key: "6M", value: pctChangeAt(bars, 126) },
-      { key: "1Y", value: pctChangeAt(bars, 252) },
-      { key: "YTD", value: pctChangeYTD(bars) },
-    ];
-  });
-  const headlineReturn = $derived(periodReturns.find((p) => p.key === "3M") ?? periodReturns[0]);
-
   /** The QQQ chart only shows alongside a symbol chart that loaded. */
   const showIndex = $derived(!!marketData?.ok && qqqBars.length > 0);
-
-  // ── Side panel only ──────────────────────────────────────────────────
 
   const isShort = $derived(position.direction === "short");
   const entryPx = $derived(position.entry_price !== null ? num(position.entry_price) : null);
@@ -629,7 +558,7 @@
     tipAnchor = null;
     unhoverTx(row.kind, row.n);
   }
-  function stepPanelTx(delta: 1 | -1) {
+  function stepTx(delta: 1 | -1) {
     const rows = displayRows;
     if (!rows.length) return;
     const i = selectedTx ? rows.findIndex((r) => isSelected(r)) : -1;
@@ -726,7 +655,7 @@
     };
   });
 
-  // Chart extras for the panel: the held days shaded on both charts, the
+  // Chart extras: the held days shaded on both charts, the
   // entry price as a line, and one marker per day and letter (W1–3) instead
   // of a stack of labels on a single candle. Built from primitives so a
   // poll that changes nothing hands the charts the same objects.
@@ -774,7 +703,7 @@
   function entryMenuOutside(e: PointerEvent) {
     if (entryMenuOpen && !entryCtlEl?.contains(e.target as Node)) entryMenuOpen = false;
   }
-  const panelMarkersKey = $derived.by(() => {
+  const tradeMarkersKey = $derived.by(() => {
     // One marker per day and letter: a day with W1, W2 and L3 shows
     // "W1–2" and "L3"; numbers that skip (W1, W3) are listed, not ranged.
     const groups: { time: string; letter: string; ns: number[]; isSell: boolean; color: string }[] = [];
@@ -799,13 +728,13 @@
       })),
     );
   });
-  const panelMarkers = $derived(JSON.parse(panelMarkersKey) as typeof tradeMarkers);
-  /** The panel opens close in on the trade already, so a selected row only
-   *  zooms the chart when the trade spans more than a few months. */
-  const panelFocusDate = $derived.by(() => {
+  const tradeMarkers = $derived(JSON.parse(tradeMarkersKey) as TradeMarker[]);
+  /** The chart opens close in on the trade already, so a selected row only
+   *  zooms it when the trade spans more than a few months. */
+  const selectedFocusDate = $derived.by(() => {
     if (!focusRange || !selectedTradeDate) return null;
     const span = (new Date(focusRange.to).getTime() - new Date(focusRange.from).getTime()) / DAY_MS;
-    return span > MIN_FOCUS_DAYS ? selectedTradeDate : null;
+    return span > ZOOM_ON_SELECT_DAYS ? selectedTradeDate : null;
   });
 
   /** A symbol's move from the close before the position opened to the
@@ -821,95 +750,50 @@
   }
   const qqqHeldChange = $derived(heldChange(qqqBars));
   const symbolHeldChange = $derived(heldChange(marketData?.ok ? marketData.bars : []));
+
+  // ── Header ───────────────────────────────────────────────────────────
+  const status = $derived(
+    !position.is_open
+      ? { label: "Closed", cls: "closed" }
+      : position.exit_count > 0
+        ? { label: "Open (Partial)", cls: "partial" }
+        : { label: "Open (Full)", cls: "full" },
+  );
+  // "Oct 7, 09:33 → Oct 8, 11:33 · held 26 h · 3 exits" under the symbol.
+  const spanLine = $derived.by(() => {
+    const at = (date: string, time: string) => `${fmtDay(date)}${time ? `, ${time.slice(0, 5)}` : ""}`;
+    const lastExit = position.exit_legs[position.exit_legs.length - 1];
+    const from = position.open_date ? at(position.open_date, position.open_time) : "Before the fetched range";
+    const to = position.is_open ? "now" : lastExit ? at(lastExit.trade_date, lastExit.trade_time) : "";
+    const parts = [to ? `${from} → ${to}` : from];
+    const hold = holdText(position);
+    if (hold) parts.push(hold);
+    if (position.exit_count) parts.push(`${position.exit_count} exit${position.exit_count === 1 ? "" : "s"}`);
+    return parts.join(" · ");
+  });
+  // Under the P&L: the return, and the P&L once commission is taken off
+  // (realized_pnl is IBKR's gross figure; commission is stored apart).
+  const pnlNote = $derived.by(() => {
+    if (position.realized_pnl === null) return "Realized P&L";
+    const parts = ["Realized"];
+    if (summary.returnPct !== null) parts.push(fmtPct(summary.returnPct));
+    const comm = num(position.commission);
+    if (comm !== 0) {
+      parts.push(`${money(num(position.realized_pnl) + comm)} after ${px(Math.abs(comm))} comm.`);
+    }
+    return parts.join(" · ");
+  });
 </script>
 
 <svelte:window onkeydowncapture={entryMenuKeydown} />
 <svelte:document onpointerdown={entryMenuOutside} />
 
-{#snippet stats()}
-  <div class="stats">
-    <div class="stat-grid">
-      <div class="stat">
-        <div class="lbl">Open</div>
-        <div class="val full-date">{position.open_date ? fmtFullDate(position.open_date) : EM_DASH}</div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Time</div>
-        <div class="val">{position.open_time || EM_DASH}</div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Entry Price</div>
-        <div class="val">
-          {position.entry_price !== null ? fmtPriceLike(num(position.entry_price), position.currency, 4) : EM_DASH}
-        </div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Qty</div>
-        <div class="val">{fmtQty(num(position.quantity))}</div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Exit Date</div>
-        <div class="val full-date">{position.exit_date ? fmtFullDate(position.exit_date) : EM_DASH}</div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Exits #</div>
-        <div class="val">{position.exit_count || EM_DASH}</div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Amount</div>
-        <div class="val">{entryAmount !== null ? fmtPriceLike(entryAmount, position.currency, 2) : EM_DASH}</div>
-      </div>
-      <div class="stat">
-        <div class="lbl">Comm.</div>
-        <div class="val">
-          {num(position.commission) !== 0 ? fmtPriceLike(Math.abs(num(position.commission)), position.currency, 2) : EM_DASH}
-        </div>
-      </div>
-    </div>
-  </div>
-{/snippet}
-
-{#snippet transactions()}
-  <div class="tx-hd">Transactions · newest first</div>
-  <div class="tx-list">
-    {#each txRows as { kind, leg, n } (kind + n)}
-      {@const legAmount = grossAmount(leg.price, leg.quantity, leg.buy_sell)}
-      <div
-        id={txRowId(kind, n)}
-        class="tx-row"
-        class:selected={selectedTx?.kind === kind && selectedTx?.n === n}
-        onclick={() => toggleSelectedTx(kind, n)}
-      >
-        <div class="tx-left">
-          <span class="tx-label">{kind === "entry" ? "Entry" : "Exit"} {n}</span>
-          <span class="side {sideClass(leg.buy_sell)}">{sideLabel(leg.buy_sell)}</span>
-          {#if leg.fill_count > 1}<span class="fills">×{leg.fill_count} fills</span>{/if}
-        </div>
-        <div class="tx-right">
-          <div class="tx-meta">{fmtFullDate(leg.trade_date)}, {leg.trade_time || EM_DASH}</div>
-          <div class="tx-px">
-            {fmtQty(num(leg.quantity))} @ {leg.price !== null ? fmtPriceLike(num(leg.price), position.currency, 4) : EM_DASH}
-            {#if legAmount !== null}
-              <span class="tx-amount">{fmtPriceLike(legAmount, position.currency, 2)}</span>
-            {/if}
-            {#if kind === "exit"}
-              <span class="tx-pnl {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), position.currency)}</span>
-            {:else}
-              <span class="tx-pnl dash">{EM_DASH}</span>
-            {/if}
-          </div>
-        </div>
-      </div>
-    {/each}
-  </div>
-{/snippet}
-
-{#snippet indexChart(panel: boolean)}
+{#snippet indexChart()}
     <div class="idx-toolbar">
       <div class="idx-id">
         <span class="idx-ticker">QQQ</span>
         <span class="idx-name">Nasdaq 100</span>
-        {#if panel && qqqHeldChange !== null}
+        {#if qqqHeldChange !== null}
           <span class="held-chg">
             · while held: QQQ <b class={toneOf(qqqHeldChange)}>{fmtPct(qqqHeldChange)}</b>{#if symbolHeldChange !== null},
               {position.symbol} <b class={toneOf(symbolHeldChange)}>{fmtPct(symbolHeldChange)}</b>{/if}
@@ -925,14 +809,14 @@
     </div>
     <SymbolChart
       history={qqqBars}
-      height={panel ? qqqH : 130}
+      height={qqqH}
       regimeBands
       apsPane={false}
       extendedAlerts={false}
-      showTimeAxis={panel}
-      breadth={panel ? BREADTH_MAS : []}
+      showTimeAxis
+      breadth={BREADTH_MAS}
       breadthHeight={stripH}
-      bandRange={panel ? heldRange : null}
+      bandRange={heldRange}
       bandLabel={null}
       bandOnTop
       {focusRange}
@@ -943,13 +827,13 @@
     />
 {/snippet}
 
-{#snippet dailyChart(panel: boolean)}
+{#snippet dailyChart()}
   <div class="chart-toolbar">
     <div>
-      <span class="chart-title">{panel ? `${position.symbol} · 1D` : "1D"}</span>
+      <span class="chart-title">{position.symbol} · 1D</span>
       <span class="chart-sub">Daily Chart</span>
     </div>
-    {#if panel && marketData?.ok && entrySegments.length}
+    {#if marketData?.ok && entrySegments.length}
       <div class="entry-ctl" bind:this={entryCtlEl}>
         <div class="mini-seg" role="group" aria-label="Entry line length">
           <span class="mini-seg-label">Line</span>
@@ -1009,8 +893,8 @@
         {/if}
       </div>
     {/if}
-    {#if panel && marketData?.ok}
-      <!-- The panel opens on the trade's own window, so its headline is the
+    {#if marketData?.ok}
+      <!-- The chart opens on the trade's own window, so its headline is the
            move across that window, like QQQ's beside it. -->
       <div class="chart-headline">
         <div class="chart-headline-val {toneOf(symbolWindowChange ?? 0)}">
@@ -1018,32 +902,23 @@
         </div>
         <div class="chart-headline-sub">over this window</div>
       </div>
-    {:else if marketData?.ok}
-      <div class="chart-headline">
-        <div class="chart-headline-val {toneOf(headlineReturn.value ?? 0)}">
-          {headlineReturn.value !== null
-            ? `${headlineReturn.value >= 0 ? "+" : ""}${headlineReturn.value.toFixed(2)}%`
-            : EM_DASH}
-        </div>
-        <div class="chart-headline-sub">{headlineReturn.key}</div>
-      </div>
     {/if}
   </div>
 
   {#if marketDataLoading}
-    <SkeletonCard height={panel ? (oneCol ? 260 : 340) : 280} rows={0} />
+    <SkeletonCard height={dailyH} rows={0} />
   {:else if marketData?.ok}
     <SymbolChart
       history={marketData.bars}
-      height={panel ? dailyH : 280}
-      tradeMarkers={panel ? panelMarkers : tradeMarkers}
+      height={dailyH}
+      {tradeMarkers}
       {focusRange}
       {selectedMarker}
-      focusDate={panel ? panelFocusDate : selectedTradeDate}
-      bandRange={panel ? heldRange : null}
+      focusDate={selectedFocusDate}
+      bandRange={heldRange}
       bandLabel="Held"
       bandOnTop
-      entrySegments={panel ? entrySegments : []}
+      {entrySegments}
       entryLabels={$posEntryLabels}
       entryHalfBars={entryHalf}
       onCrosshairMove={reportCrosshair}
@@ -1060,15 +935,6 @@
       </div>
     </div>
   {/if}
-{/snippet}
-
-<!-- The page leads with QQQ for context above the position's own chart. -->
-{#snippet charts()}
-  {#if showIndex}
-    {@render indexChart(false)}
-    <div class="divider"></div>
-  {/if}
-  {@render dailyChart(false)}
 {/snippet}
 
 {#snippet glance()}
@@ -1316,46 +1182,159 @@
   </div>
 {/snippet}
 
-{#if layout === "page"}
-  <div class="layout">
-    <div class="panel">
-      {@render stats()}
-      {@render transactions()}
-    </div>
-    <div class="panel">
-      {@render charts()}
-    </div>
-  </div>
-{:else}
-  <div class="split" class:one={oneCol} bind:this={splitEl}>
-    <div class="col">
-      <div class="panel glance-panel">{@render glance()}</div>
-      <div class="panel">{@render txTable()}</div>
-    </div>
-    <div class="col col-charts" bind:this={chartsEl} style:top="{stickyTop}px">
-      <div class="panel">{@render dailyChart(true)}</div>
-      {#if showIndex}
-        <div class="panel">{@render indexChart(true)}</div>
+<div class="head">
+  <div class="head-left">
+    <div class="title-row">
+      <h2>{position.symbol}</h2>
+      <span class="tag">{position.asset_category}</span>
+      <span class="dir {position.direction}">{position.direction.toUpperCase()}</span>
+      <span class="status {status.cls}">{status.label}</span>
+      {#if position.is_carry_in}
+        <span
+          class="badge"
+          title="Opened before the fetched date range -- entry date, price and true position size are unknown"
+        >
+          CARRY-IN
+        </span>
       {/if}
     </div>
+    <div class="subtitle">
+      {spanLine}{#if companyInfo?.ok && companyInfo.sector && companyInfo.industry}<span class="sector">
+          · {companyInfo.sector} &rsaquo; {companyInfo.industry}</span
+        >{/if}
+    </div>
   </div>
-{/if}
+  <div class="head-right">
+    <div class="total {position.realized_pnl === null ? '' : toneOf(num(position.realized_pnl))}">
+      {position.realized_pnl === null ? "open" : fmtMoney(num(position.realized_pnl), position.currency)}
+    </div>
+    <div class="total-lbl">{pnlNote}</div>
+  </div>
+</div>
+
+<div class="split" class:one={oneCol} bind:this={splitEl}>
+  <div class="col">
+    <div class="panel glance-panel">{@render glance()}</div>
+    <div class="panel">{@render txTable()}</div>
+  </div>
+  <div class="col col-charts" bind:this={chartsEl} style:top="{stickyTop}px">
+    <div class="panel">{@render dailyChart()}</div>
+    {#if showIndex}
+      <div class="panel">{@render indexChart()}</div>
+    {/if}
+  </div>
+</div>
 
 <style>
-  .layout {
-    display: grid;
-    grid-template-columns: 380px 1fr;
-    gap: 18px;
-    align-items: start;
+  .head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
   }
-  @media (max-width: 900px) {
-    .layout {
-      grid-template-columns: 1fr;
-    }
+  .head-left {
+    min-width: 0;
   }
-  /* Side panel: trade + transactions left, charts right. The chart column
-     sticks to the top of the panel's scroll, so a long transaction list
-     scrolls past the charts instead of taking them with it. */
+  .title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h2 {
+    margin: 0;
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    letter-spacing: -0.01em;
+  }
+  .tag {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-medium);
+    color: var(--dim-45);
+  }
+  .subtitle {
+    margin-top: 4px;
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+    font-variant-numeric: tabular-nums;
+  }
+  .sector {
+    color: var(--dim-45);
+  }
+  .dir {
+    display: inline-block;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    letter-spacing: 0.04em;
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .dir.short {
+    background: var(--ai-bg);
+    color: var(--ai);
+  }
+  .status {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    letter-spacing: 0.03em;
+    padding: 3px 8px;
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+  }
+  .status.closed {
+    color: var(--dim-45);
+    border: 1px dashed var(--border);
+  }
+  .status.full {
+    color: var(--accent);
+    background: var(--accent-bg);
+  }
+  .status.partial {
+    color: var(--amber);
+    background: var(--amber-bg);
+  }
+  .badge {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    letter-spacing: 0.04em;
+    padding: 3px 8px;
+    border-radius: var(--radius-pill);
+    color: var(--dim-45);
+    border: 1px dashed var(--border);
+    cursor: help;
+  }
+  .head-right {
+    text-align: right;
+    flex: none;
+  }
+  .total {
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .total.pos {
+    color: var(--up);
+  }
+  .total.neg {
+    color: var(--dn);
+  }
+  .total.flat {
+    color: var(--text);
+  }
+  .total-lbl {
+    font-size: var(--text-2xs);
+    color: var(--dim-45);
+  }
+
+
+  /* Trade + transactions left, charts right. The chart column sticks to
+     the top of the scroll, so a long transaction list scrolls past the
+     charts instead of taking them with it. */
   .split {
     display: grid;
     grid-template-columns: 440px minmax(0, 1fr);
@@ -1372,7 +1351,7 @@
     position: sticky;
     top: 0;
   }
-  /* One column (a narrow panel): the charts go first, so they stay in view
+  /* One column (a narrow panel or window): the charts go first, so they stay in view
      above the trade and its transactions. */
   .split.one {
     grid-template-columns: minmax(0, 1fr);
@@ -1389,74 +1368,6 @@
     overflow: hidden;
   }
 
-  .stats {
-    padding: 16px 18px;
-    border-bottom: 1px solid var(--border-05);
-  }
-  .stat-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px 16px;
-  }
-  .stat .lbl {
-    font-size: var(--text-2xs);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--dim-45);
-    margin-bottom: 2px;
-  }
-  .stat .val {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    font-variant-numeric: tabular-nums;
-  }
-  .stat .val.full-date {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--dim-70);
-  }
-
-  .tx-hd {
-    padding: 12px 18px 8px;
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim-55);
-  }
-  .tx-list {
-    display: flex;
-    flex-direction: column;
-  }
-  .tx-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 9px 18px;
-    border-top: 1px solid var(--border-05);
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-  .tx-row:hover {
-    background: var(--surface-02);
-  }
-  .tx-row.selected {
-    background: var(--accent-bg);
-  }
-  .tx-left {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-  }
-  .tx-label {
-    color: var(--dim-45);
-    font-weight: var(--weight-semibold);
-    white-space: nowrap;
-  }
   .side {
     font-weight: var(--weight-semibold);
   }
@@ -1466,40 +1377,6 @@
   .side.sell {
     color: var(--dn);
   }
-  .fills {
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-semibold);
-    color: var(--accent);
-  }
-  .tx-right {
-    text-align: right;
-    flex: none;
-  }
-  .tx-px {
-    font-variant-numeric: tabular-nums;
-    color: var(--dim-70);
-    font-size: var(--text-2xs);
-  }
-  .tx-amount {
-    margin-left: 6px;
-    color: var(--dim-45);
-  }
-  .tx-pnl {
-    margin-left: 8px;
-    font-weight: var(--weight-semibold);
-    font-variant-numeric: tabular-nums;
-  }
-  .tx-pnl.pos {
-    color: var(--up);
-  }
-  .tx-pnl.neg {
-    color: var(--dn);
-  }
-  .tx-pnl.dash {
-    color: var(--dim-35);
-    font-weight: var(--weight-medium);
-  }
-
   .idx-toolbar {
     display: flex;
     align-items: baseline;
@@ -1541,12 +1418,6 @@
     font-size: var(--text-2xs);
     color: var(--dim-45);
   }
-  .divider {
-    height: 1px;
-    margin: 0 18px;
-    background: var(--border-05);
-  }
-
   .chart-toolbar {
     display: flex;
     align-items: flex-start;

@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * A position's detail -- the same stats, transactions and charts as
-   * /positions/detail -- in a full-height panel docked to the right edge, so
+   * A position's detail -- PositionDetailView, the same body as the
+   * /positions/detail page -- in a full-height panel docked to the right edge, so
    * a list page can show one position without navigating away from it.
    * Non-modal: the page behind stays usable, so clicking another ticker just
    * swaps what the panel shows -- and a click anywhere else outside the
@@ -18,10 +18,8 @@
    */
   import { tick } from "svelte";
   import { fly } from "svelte/transition";
-  import PositionDetailView from "./PositionDetailView.svelte";
-  import { fmtDay, fmtMoney, fmtPriceLike, num, toneOf } from "$lib/format";
-  import { exitSummary, fmtPct, holdText } from "$lib/positionStats";
-  import { positionDetailParams, type CompanyInfoResult, type Position } from "$lib/api";
+  import PositionDetailView, { TWO_COLUMN_WIDTH } from "./PositionDetailView.svelte";
+  import { positionDetailParams, type Position } from "$lib/api";
   import { posPanelWidth } from "$lib/stores";
 
   interface Props {
@@ -35,53 +33,15 @@
   }
   let { position, index, count, onClose, onStep }: Props = $props();
 
-  let companyInfo = $state<CompanyInfoResult | null>(null);
   let panelEl = $state<HTMLElement>();
 
   const detailHref = $derived(`/positions/detail?${positionDetailParams(position)}`);
   const canPrev = $derived(index > 0);
   const canNext = $derived(index >= 0 && index < count - 1);
 
-  const status = $derived(
-    !position.is_open
-      ? { label: "Closed", cls: "closed" }
-      : position.exit_count > 0
-        ? { label: "Open (Partial)", cls: "partial" }
-        : { label: "Open (Full)", cls: "full" },
-  );
-
-  // "Oct 7, 09:33 → Oct 8, 11:33 · held 26 h · 3 exits" under the symbol.
-  const spanLine = $derived.by(() => {
-    const at = (date: string, time: string) => `${fmtDay(date)}${time ? `, ${time.slice(0, 5)}` : ""}`;
-    const lastExit = position.exit_legs[position.exit_legs.length - 1];
-    const from = position.open_date ? at(position.open_date, position.open_time) : "Before the fetched range";
-    const to = position.is_open ? "now" : lastExit ? at(lastExit.trade_date, lastExit.trade_time) : "";
-    const parts = [to ? `${from} → ${to}` : from];
-    const hold = holdText(position);
-    if (hold) parts.push(hold);
-    if (position.exit_count) parts.push(`${position.exit_count} exit${position.exit_count === 1 ? "" : "s"}`);
-    return parts.join(" · ");
-  });
-  // Under the P&L: the return, and the P&L once commission is taken off
-  // (realized_pnl is IBKR's gross figure; commission is stored apart).
-  const pnlNote = $derived.by(() => {
-    if (position.realized_pnl === null) return "Realized P&L";
-    const parts = ["Realized"];
-    const ret = exitSummary(position).returnPct;
-    if (ret !== null) parts.push(fmtPct(ret));
-    const comm = num(position.commission);
-    if (comm !== 0) {
-      parts.push(
-        `${fmtMoney(num(position.realized_pnl) + comm, position.currency)} after ${fmtPriceLike(Math.abs(comm), position.currency, 2)} comm.`,
-      );
-    }
-    return parts.join(" · ");
-  });
-
   // ── Width ──────────────────────────────────────────────────────────────
   const DEFAULT_WIDTH = 1240;
   const MIN_WIDTH = 560;
-  const TWO_COLUMN_WIDTH = 1100;
   const SNAP = 16;
   const KEY_STEP = 40;
   const PRESETS = [
@@ -272,37 +232,7 @@
   </div>
 
   <div class="scroll" bind:this={scrollEl}>
-    <div class="head">
-      <div class="head-left">
-        <div class="title-row">
-          <h2>{position.symbol}</h2>
-          <span class="tag">{position.asset_category}</span>
-          <span class="dir {position.direction}">{position.direction.toUpperCase()}</span>
-          <span class="status {status.cls}">{status.label}</span>
-          {#if position.is_carry_in}
-            <span
-              class="badge"
-              title="Opened before the fetched date range -- entry date, price and true position size are unknown"
-            >
-              CARRY-IN
-            </span>
-          {/if}
-        </div>
-        <div class="subtitle">
-          {spanLine}{#if companyInfo?.ok && companyInfo.sector && companyInfo.industry}<span class="sector">
-              · {companyInfo.sector} &rsaquo; {companyInfo.industry}</span
-            >{/if}
-        </div>
-      </div>
-      <div class="head-right">
-        <div class="total {position.realized_pnl === null ? '' : toneOf(num(position.realized_pnl))}">
-          {position.realized_pnl === null ? "open" : fmtMoney(num(position.realized_pnl), position.currency)}
-        </div>
-        <div class="total-lbl">{pnlNote}</div>
-      </div>
-    </div>
-
-    <PositionDetailView {position} layout="panel" {columns} bind:companyInfo />
+    <PositionDetailView {position} {columns} />
   </div>
 
   <div class="foot">Drag the left edge to resize · Esc to close · ↑ ↓ to step through positions · ← → to step through orders</div>
@@ -519,111 +449,6 @@
     flex: 1;
     overflow-y: auto;
     padding: 14px 20px 20px;
-  }
-
-  .head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 14px;
-  }
-  .head-left {
-    min-width: 0;
-  }
-  .title-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  h2 {
-    margin: 0;
-    font-size: var(--text-xl);
-    font-weight: var(--weight-bold);
-    letter-spacing: -0.01em;
-  }
-  .tag {
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-medium);
-    color: var(--dim-45);
-  }
-  .subtitle {
-    margin-top: 4px;
-    font-size: var(--text-xs);
-    color: var(--dim-55);
-    font-variant-numeric: tabular-nums;
-  }
-  .sector {
-    color: var(--dim-45);
-  }
-  .dir {
-    display: inline-block;
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-bold);
-    letter-spacing: 0.04em;
-    padding: 3px 9px;
-    border-radius: var(--radius-pill);
-    background: var(--accent-bg);
-    color: var(--accent);
-  }
-  .dir.short {
-    background: var(--ai-bg);
-    color: var(--ai);
-  }
-  .status {
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-bold);
-    letter-spacing: 0.03em;
-    padding: 3px 8px;
-    border-radius: var(--radius-pill);
-    white-space: nowrap;
-  }
-  .status.closed {
-    color: var(--dim-45);
-    border: 1px dashed var(--border);
-  }
-  .status.full {
-    color: var(--accent);
-    background: var(--accent-bg);
-  }
-  .status.partial {
-    color: var(--amber);
-    background: var(--amber-bg);
-  }
-  .badge {
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-bold);
-    letter-spacing: 0.04em;
-    padding: 3px 8px;
-    border-radius: var(--radius-pill);
-    color: var(--dim-45);
-    border: 1px dashed var(--border);
-    cursor: help;
-  }
-  .head-right {
-    text-align: right;
-    flex: none;
-  }
-  .total {
-    font-size: var(--text-xl);
-    font-weight: var(--weight-bold);
-    letter-spacing: -0.01em;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .total.pos {
-    color: var(--up);
-  }
-  .total.neg {
-    color: var(--dn);
-  }
-  .total.flat {
-    color: var(--text);
-  }
-  .total-lbl {
-    font-size: var(--text-2xs);
-    color: var(--dim-45);
   }
 
   .foot {
