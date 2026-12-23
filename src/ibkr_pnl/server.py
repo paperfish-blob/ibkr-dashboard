@@ -23,10 +23,12 @@ from .models import (
     MarketDataResult,
     PnLResponse,
     PositionsResponse,
+    PriceChangeRequest,
+    PriceChangeResponse,
     SplitsResult,
     TransactionsResponse,
 )
-from .sources import breadth, company_info, market_data
+from .sources import breadth, company_info, market_data, price_change
 from .sources.gateway import monitor
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -121,6 +123,17 @@ async def get_breadth_history(ma: int = Query(50, description="50 or 200")):
     if ma not in breadth.MAS:
         raise HTTPException(status_code=422, detail=f"ma must be one of {list(breadth.MAS)}")
     return await breadth.history(ma)
+
+
+@app.post("/api/price-change", response_model=PriceChangeResponse)
+async def post_price_change(body: PriceChangeRequest):
+    """Each position's % change over N trading days up to the close before
+    its entry -- see sources/price_change.py. A POST because the list of
+    positions is too long for a query string."""
+    bad = [d for d in body.days if not 1 <= d <= price_change.MAX_DAYS]
+    if bad:
+        raise HTTPException(status_code=422, detail=f"days must be 1-{price_change.MAX_DAYS}, got {bad}")
+    return await price_change.changes(body.items, body.days)
 
 
 @app.get("/api/breadth/status", response_model=BreadthStatus)

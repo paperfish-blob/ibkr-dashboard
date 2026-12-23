@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { BreadthRange } from "$lib/stores";
+  import type { BreadthRange, ChangeRule } from "$lib/stores";
 
   /** The breadth-at-entry section's data -- left out when the breadth
    *  series can't be loaded, which hides the section. */
@@ -13,6 +13,17 @@
     not50: boolean;
     not200: boolean;
     onChange: (ma: 50 | 200, range: BreadthRange, not: boolean) => void;
+  }
+
+  /** The price-change-before-entry section's data (see PriceChangeFilter). */
+  export interface PriceChangeFilterProps {
+    rules: ChangeRule[];
+    /** Per rule, its reading for each position the other filters and
+     *  rules leave (null: no history; undefined: loading). */
+    values: (number | null | undefined)[][];
+    onChange: (rules: ChangeRule[]) => void;
+    /** Why the readings couldn't be loaded, if they couldn't. */
+    error?: string;
   }
 </script>
 
@@ -28,8 +39,9 @@
    * a date range, so "which dates" has exactly one home: this popover's
    * own date range section.
    */
-  import { ANY_BREADTH, isAnyBreadth, type PosSide } from "$lib/stores";
+  import { ANY_BREADTH, isAnyBreadth, isChangeRuleOn, type PosSide } from "$lib/stores";
   import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
+  import PriceChangeFilter from "./PriceChangeFilter.svelte";
 
 
   interface Props {
@@ -48,6 +60,7 @@
      *  closing the popover. */
     matchCount: number;
     breadth?: BreadthFilterProps;
+    priceChange?: PriceChangeFilterProps;
   }
   let {
     dateFrom,
@@ -60,6 +73,7 @@
     onCategoriesChange,
     matchCount,
     breadth,
+    priceChange,
   }: Props = $props();
 
   let open = $state(false);
@@ -67,7 +81,8 @@
 
   const activeCount = $derived(
     (dateFrom || dateTo ? 1 : 0) + (side !== "all" ? 1 : 0) + (activeCategories.length > 0 ? 1 : 0) +
-      (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0),
+      (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0) +
+      (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0),
   );
 
   const categoryList = $derived([...categories.keys()].sort((a, b) => (categories.get(b) ?? 0) - (categories.get(a) ?? 0)));
@@ -82,6 +97,7 @@
     onCategoriesChange([]);
     breadth?.onChange(50, ANY_BREADTH, false);
     breadth?.onChange(200, ANY_BREADTH, false);
+    priceChange?.onChange([]);
   }
   const values50 = $derived(breadth?.values.map((v) => v[0]) ?? []);
   const values200 = $derived(breadth?.values.map((v) => v[1]) ?? []);
@@ -121,7 +137,10 @@
   $effect(() => {
     if (!open) return;
     function onDocClick(e: MouseEvent) {
-      if (container && !container.contains(e.target as Node)) open = false;
+      // The path as dispatched, not e.target's place now: a click that
+      // swaps its own button out (a price-change rule unfolding, ×) has
+      // left the DOM by the time this runs, and would read as outside.
+      if (container && !e.composedPath().includes(container)) open = false;
     }
     document.addEventListener("click", onDocClick);
     return () => document.removeEventListener("click", onDocClick);
@@ -216,6 +235,16 @@
         </div>
       {/if}
 
+      {#if priceChange}
+        <div class="sec breadth">
+          <div class="sec-label">
+            Price change before entry <span class="sec-hint">up to the close before the buy</span>
+          </div>
+          {#if priceChange.error}<div class="sec-error">{priceChange.error}</div>{/if}
+          <PriceChangeFilter rules={priceChange.rules} values={priceChange.values} onChange={priceChange.onChange} />
+        </div>
+      {/if}
+
       <div class="foot">
         <button class="clear-link" onclick={clearAll} disabled={activeCount === 0}>Clear all</button>
         <span class="match-count">{matchCount} position{matchCount === 1 ? "" : "s"}</span>
@@ -276,6 +305,9 @@
     box-shadow: 0 12px 32px rgba(12, 13, 16, 0.16);
     padding: 14px;
     z-index: 20;
+    /* Several price-change rules can make it taller than the window. */
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
   }
   .sec {
     margin-bottom: 14px;
@@ -298,6 +330,11 @@
     letter-spacing: normal;
     text-transform: none;
     color: var(--dim-35);
+  }
+  .sec-error {
+    margin-bottom: 8px;
+    font-size: var(--text-2xs);
+    color: var(--dn);
   }
   .sec-label {
     font-size: var(--text-2xs);

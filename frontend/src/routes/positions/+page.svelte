@@ -44,10 +44,18 @@
     parseBreadthParam,
     isAnyBreadth,
     type BreadthRange,
+    posChangeRules,
+    NEW_CHANGE_RULE,
+    changeRules,
+    changeMatches,
+    changeParam,
+    parseChangeParam,
+    isChangeRuleOn,
     type PosFilter,
     type PosGroupBy,
   } from "$lib/stores";
   import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
+  import { changeKey, ensurePriceChanges, priceChanges } from "$lib/priceChange";
 
   const POLL_MS = 30_000;
 
@@ -140,6 +148,11 @@
       const f = parseBreadthParam(qs.get(`abv${ma}`));
       if (f) setPosBreadth(ma, f.range, f.not);
     }
+
+    // "63:gte:30,5:lt:5": the stock rose 30%+ over the 63 trading days
+    // before entry, and under 5% over the last 5.
+    const chg = parseChangeParam(qs.get("chg"));
+    if (chg.length) posChangeRules.set(chg);
   }
 
   function resetAllFilters() {
@@ -155,6 +168,7 @@
     posStreakIncludePartial.set(true);
     setPosBreadth(50, ANY_BREADTH, false);
     setPosBreadth(200, ANY_BREADTH, false);
+    posChangeRules.set([]);
   }
 
   function setPosBreadth(ma: 50 | 200, r: BreadthRange, not: boolean) {
@@ -225,6 +239,8 @@
     if (!$posStreakIncludePartial) parts.push("partials=0");
     if (!isAnyBreadth(abv50Range)) parts.push(`abv50=${breadthParam(abv50Range, $posAbv50Not)}`);
     if (!isAnyBreadth(abv200Range)) parts.push(`abv200=${breadthParam(abv200Range, $posAbv200Not)}`);
+    const chg = changeParam(changeRuleList);
+    if (chg) parts.push(`chg=${chg}`);
 
     const qs = parts.join("&");
     goto(qs ? `/positions?${qs}` : "/positions", {
@@ -322,16 +338,53 @@
       : bySide;
     return $posCarryInOnly ? byCategory.filter((p) => p.is_carry_in) : byCategory;
   });
-  const breadthValues = $derived($breadthLookups.ok ? beforeBreadth.map(breadthAtEntry) : []);
-  const filtered = $derived(
-    breadthActive
-      ? beforeBreadth.filter(
-          (_, i) =>
-            breadthMatches(breadthValues[i][0], abv50Range, $posAbv50Not) &&
-            breadthMatches(breadthValues[i][1], abv200Range, $posAbv200Not),
-        )
-      : beforeBreadth,
+  const breadthAll = $derived($breadthLookups.ok ? beforeBreadth.map(breadthAtEntry) : []);
+  const breadthPass = $derived(
+    beforeBreadth.map(
+      (_, i) =>
+        !breadthActive ||
+        (breadthMatches(breadthAll[i][0], abv50Range, $posAbv50Not) &&
+          breadthMatches(breadthAll[i][1], abv200Range, $posAbv200Not)),
+    ),
   );
+
+  // Price change before entry: every rule must hold. A rule's readings are
+  // fetched per day count; until a position's reading has arrived it isn't
+  // judged (undefined passes), while null -- no close history -- fails any
+  // rule that's set.
+  const changeRuleList = $derived(changeRules($posChangeRules));
+  /** The rules the popover shows -- an empty list shows one blank rule. */
+  const shownChangeRules = $derived(changeRuleList.length ? changeRuleList : [NEW_CHANGE_RULE]);
+  $effect(() => {
+    const items = ($positions?.positions ?? []).flatMap((p) =>
+      p.open_date ? [{ symbol: p.symbol, date: p.open_date }] : [],
+    );
+    if (items.length) ensurePriceChanges(shownChangeRules.map((r) => r.days), items);
+  });
+  const changeAll = $derived(
+    beforeBreadth.map((p) =>
+      shownChangeRules.map((r) =>
+        p.open_date ? $priceChanges.tables.get(r.days)?.get(changeKey(p.symbol, p.open_date)) : null,
+      ),
+    ),
+  );
+  const changePass = $derived(
+    changeAll.map((vs) =>
+      shownChangeRules.map((r, k) => !isChangeRuleOn(r) || vs[k] === undefined || changeMatches(vs[k], r)),
+    ),
+  );
+  /** Every rule but `skip` holds (-1: every rule). */
+  const rulesHold = (i: number, skip = -1) => changePass[i].every((ok, k) => k === skip || ok);
+
+  // Each section's bars show what the other filters leave: breadth's skip
+  // the breadth filter, each change rule's skip that rule.
+  const breadthValues = $derived(breadthAll.filter((_, i) => rulesHold(i)));
+  const changeValues = $derived(
+    shownChangeRules.map((_, k) =>
+      changeAll.flatMap((vs, i) => (breadthPass[i] && rulesHold(i, k) ? [vs[k]] : [])),
+    ),
+  );
+  const filtered = $derived(beforeBreadth.filter((_, i) => breadthPass[i] && rulesHold(i)));
 
   const total = $derived(
     filtered.reduce((sum, p) => sum + (p.realized_pnl === null ? 0 : num(p.realized_pnl)), 0),
@@ -491,6 +544,12 @@
                 onChange: setPosBreadth,
               }
             : undefined}
+          priceChange={{
+            rules: changeRuleList,
+            values: changeValues,
+            onChange: (next) => posChangeRules.set(next),
+            error: $priceChanges.error,
+          }}
         />
         {#if carryInCount > 0}
           <button

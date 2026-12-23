@@ -304,6 +304,17 @@ export interface BreadthHistoryResponse {
   error: string;
 }
 
+/** What POST /api/price-change returns: `values[i][j]` is the i-th item's
+ *  % change over `days[j]` trading days up to the close before its entry,
+ *  null when there's no close history for that. */
+export interface PriceChangeResponse {
+  ok: boolean;
+  days: number[];
+  as_of: IsoDate | null;
+  values: (number | null)[][];
+  error: string;
+}
+
 const BASE = "";
 
 async function get<T>(path: string): Promise<T> {
@@ -312,8 +323,13 @@ async function get<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function post<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { method: "POST" });
+async function post<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(
+    `${BASE}${path}`,
+    body === undefined
+      ? { method: "POST" }
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+  );
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${path}`);
   return res.json() as Promise<T>;
 }
@@ -339,6 +355,8 @@ export const api = {
     get<SplitsResult>(`/api/market-data/splits?symbol=${encodeURIComponent(symbol)}`),
   breadthHistory: (ma: number): Promise<BreadthHistoryResponse> =>
     get<BreadthHistoryResponse>(`/api/breadth/history?ma=${ma}`),
+  priceChange: (days: number[], items: { symbol: string; date: IsoDate }[]): Promise<PriceChangeResponse> =>
+    post<PriceChangeResponse>("/api/price-change", { days, items }),
   /** `started` is false when a download is already running -- only one runs
    *  at a time, and the message says which year holds the slot. */
   downloadYear: (year: number): Promise<{ started: boolean; message: string }> =>

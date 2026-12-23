@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, Field, computed_field
 
 TodaySource = Literal["gateway", "flex", "none"]
 
@@ -282,6 +282,35 @@ class BreadthHistoryResponse(BaseModel):
     ma: int
     as_of: date | None = None
     points: list[BreadthPoint] = []
+    error: str = ""
+
+
+class PriceChangeItem(BaseModel):
+    """One position to measure: its symbol (as IBKR writes it, e.g. "AMATn")
+    and its entry day."""
+
+    symbol: str
+    date: date
+
+
+class PriceChangeRequest(BaseModel):
+    """What POST /api/price-change takes: the trading-day counts to measure
+    over (1-252) and the positions to measure."""
+
+    days: list[int] = Field(min_length=1, max_length=8)
+    items: list[PriceChangeItem] = Field(max_length=5000)
+
+
+class PriceChangeResponse(BaseModel):
+    """`values[i][j]`: items[i]'s % change (1 dp) over days[j] trading days
+    up to the close before its entry -- None when the symbol isn't in the
+    close data or has fewer sessions than that before the entry. `ok=False`
+    when the close parquet can't be found or read."""
+
+    ok: bool
+    days: list[int]
+    as_of: date | None = None
+    values: list[list[float | None]] = []
     error: str = ""
 
 

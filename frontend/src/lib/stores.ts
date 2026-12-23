@@ -246,6 +246,73 @@ export function parseBreadthParam(raw: string | null): { range: BreadthRange; no
   return { range, not: m[1] === "!" && !isAnyBreadth(range) };
 }
 
+/** One "price change before entry" rule: the stock's % change over `days`
+ *  trading days up to the close before the buy, compared with `value`.
+ *  "any" (or no value) is a rule that filters nothing. */
+export type ChangeOp = "any" | "gt" | "gte" | "lte" | "lt";
+export interface ChangeRule {
+  days: number;
+  op: ChangeOp;
+  value: number | null;
+}
+export const CHANGE_MAX_DAYS = 252;
+export const NEW_CHANGE_RULE: ChangeRule = { days: 5, op: "any", value: null };
+
+/** The Positions page's rules, all of which must hold. */
+export const posChangeRules = persisted<ChangeRule[]>("ibkr.pos.changeRules", []);
+
+const CHANGE_OPS: ChangeOp[] = ["any", "gt", "gte", "lte", "lt"];
+const CHANGE_SYMBOL: Record<Exclude<ChangeOp, "any">, string> = { gt: ">", gte: "≥", lte: "≤", lt: "<" };
+
+/** Stored or linked rules made safe to use. */
+export function changeRules(raw: unknown): ChangeRule[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((r): ChangeRule[] => {
+    if (!r || typeof r !== "object") return [];
+    const { days, op, value } = r as Record<string, unknown>;
+    const d = Math.round(Number(days));
+    if (!Number.isFinite(d)) return [];
+    const v = value === null || value === "" || value === undefined ? null : Number(value);
+    return [
+      {
+        days: Math.min(CHANGE_MAX_DAYS, Math.max(1, d)),
+        op: CHANGE_OPS.includes(op as ChangeOp) ? (op as ChangeOp) : "any",
+        value: v === null || !Number.isFinite(v) ? null : v,
+      },
+    ];
+  });
+}
+export function isChangeRuleOn(r: ChangeRule): boolean {
+  return r.op !== "any" && r.value !== null;
+}
+/** Whether a reading passes a rule. No reading never passes a set rule. */
+export function changeMatches(v: number | null | undefined, r: ChangeRule): boolean {
+  if (!isChangeRuleOn(r)) return true;
+  if (v === null || v === undefined) return false;
+  const t = r.value!;
+  return r.op === "gt" ? v > t : r.op === "gte" ? v >= t : r.op === "lte" ? v <= t : v < t;
+}
+/** How a set rule reads: "63-day change ≥ 30%". */
+export function describeChange(r: ChangeRule): string {
+  return r.op === "any" ? `${r.days}-day change` : `${r.days}-day change ${CHANGE_SYMBOL[r.op]} ${r.value}%`;
+}
+/** The set rules in a page link: "63:gte:30,5:lt:5". */
+export function changeParam(rules: ChangeRule[]): string {
+  return rules
+    .filter(isChangeRuleOn)
+    .map((r) => `${r.days}:${r.op}:${r.value}`)
+    .join(",");
+}
+export function parseChangeParam(raw: string | null): ChangeRule[] {
+  if (!raw) return [];
+  return changeRules(
+    raw.split(",").map((part) => {
+      const [days, op, value] = part.split(":");
+      return { days, op, value };
+    }),
+  ).filter(isChangeRuleOn);
+}
+
 export type PosGroupBy = "exit" | "entry";
 
 /** Which date the Positions table's day bands key off. "exit" matches money
