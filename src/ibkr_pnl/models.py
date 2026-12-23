@@ -259,3 +259,39 @@ class PnLResponse(BaseModel):
     # present a partial multi-year total as a complete one.
     period: str = "all"
     years_covered: list[int] = []
+
+
+class BreadthPoint(BaseModel):
+    """One session's reading: `above` of `total` stocks closed above their
+    N-day simple moving average, `pct` the same as a percentage (1 dp)."""
+
+    date: date
+    pct: float
+    above: int
+    total: int
+
+
+class BreadthHistoryResponse(BaseModel):
+    """What GET /api/breadth/history returns. `ok=False` with no points is
+    the normal state when the close parquet can't be found or read -- the
+    strips say so rather than the page failing. `as_of` is the last session
+    in that parquet, which can trail the market (another project refreshes
+    it)."""
+
+    ok: bool
+    ma: int
+    as_of: date | None = None
+    points: list[BreadthPoint] = []
+    error: str = ""
+
+
+class BreadthStatus(BaseModel):
+    """What GET /api/breadth/status returns."""
+
+    source_path: str
+    found: bool
+    start: date
+    as_of: date | None = None
+    tickers: int = 0
+    computed_at: datetime | None = None
+    error: str = ""

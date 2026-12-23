@@ -36,6 +36,7 @@
     CrosshairMode,
   } from "lightweight-charts";
   import type { OHLCVBar } from "$lib/api";
+  import BreadthPane from "./BreadthPane.svelte";
   import {
     calcEMA,
     calcSMA,
@@ -122,6 +123,13 @@
      *  onVisibleRangeChange, the same sequence-ordered echo-suppression as
      *  syncCrosshairTime. */
     syncVisibleRange?: (VisibleRangeReport & { seq: number }) | null;
+    /** Market-breadth strips to stack under the chart, by SMA window, e.g.
+     *  [50, 200] for ABV/50 then ABV/200. They follow this chart's pan, zoom
+     *  and crosshair; with any shown, the date axis moves under the last
+     *  strip (when showTimeAxis is on). */
+    breadth?: number[];
+    /** Plot height of each breadth strip, not counting a date axis. */
+    breadthHeight?: number;
   }
   let {
     history,
@@ -144,7 +152,19 @@
     syncCrosshairTime = null,
     onVisibleRangeChange,
     syncVisibleRange = null,
+    breadth = [],
+    breadthHeight = 96,
   }: Props = $props();
+
+  // By value, so a fresh but equal array from the parent isn't a rebuild.
+  const breadthKey = $derived(breadth.join(","));
+  const hasBreadth = $derived(breadthKey !== "");
+  // With strips under it, this chart's own date axis would sit between the
+  // candles and the strips, so the bottom strip draws it instead.
+  const ownTimeAxis = $derived(showTimeAxis && !hasBreadth);
+  // Breadth strips line up bar-for-bar only when both plot areas are the
+  // same width, so they share one fixed price-axis width.
+  const BREADTH_AXIS_WIDTH = 56;
 
   // Time values read back from the chart (crosshair moves, visible-range
   // changes) come as whatever representation the library normalized the
@@ -317,11 +337,14 @@
         horzLines: { color: "rgba(12,13,16,0.05)" },
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "rgba(12,13,16,0.1)" },
+      rightPriceScale: {
+        borderColor: "rgba(12,13,16,0.1)",
+        minimumWidth: hasBreadth ? BREADTH_AXIS_WIDTH : 0,
+      },
       timeScale: {
         borderColor: "rgba(12,13,16,0.1)",
         timeVisible: true,
-        visible: showTimeAxis,
+        visible: ownTimeAxis,
       },
     });
 
@@ -553,7 +576,29 @@
 
     chartVersionCounter += 1;
     chartVersion = chartVersionCounter;
+    stripHandle = { chart, candles };
   });
+
+  // What the breadth strips attach to -- reactive, unlike `chart` itself,
+  // so they rebuild onto a rebuilt chart.
+  let stripHandle = $state.raw<{ chart: IChartApi; candles: ISeriesApi<"Candlestick"> } | null>(null);
+  // Each strip's crosshair placer. A crosshair set on this chart from code
+  // (a sibling chart's hover) doesn't fire this chart's move event, so the
+  // strips are told directly.
+  const stripShows = new Set<(date: string | null) => void>();
+  const registerStrip = (show: (date: string | null) => void) => {
+    stripShows.add(show);
+    return () => {
+      stripShows.delete(show);
+    };
+  };
+  // Hovering a strip moves this chart's crosshair from code, which this
+  // chart won't report itself -- so report it for it, and tell the other
+  // strips (the hovered one ignores its own echo).
+  const stripHover = (date: string | null) => {
+    lastCrosshairSeq = onCrosshairMove?.(date) ?? lastCrosshairSeq;
+    for (const show of stripShows) show(date);
+  };
 
   $effect(() => {
     chartVersion;
@@ -663,6 +708,7 @@
     if (!chart || !candles || !sync || sync.seq <= lastCrosshairSeq) return;
     lastCrosshairSeq = sync.seq;
     const t = sync.time;
+    for (const show of stripShows) show(t);
     if (t === null) {
       chart.clearCrosshairPosition();
       return;
@@ -705,6 +751,7 @@
 
   onDestroy(() => {
     resizeObs?.disconnect();
+    stripHandle = null;
     chart?.remove();
     interactAbort?.abort();
     restoreView = null;
@@ -734,11 +781,26 @@
     </button>
   {/if}
   {#if band}
-    <div class="band" class:on-top={bandOnTop} style="left:{band.left}px;width:{band.width}px;height:{height - (showTimeAxis ? 26 : 0)}px">
+    <div class="band" class:on-top={bandOnTop} style="left:{band.left}px;width:{band.width}px;height:{height - (ownTimeAxis ? 26 : 0)}px">
       {#if bandLabel}<span class="band-label">{bandLabel}</span>{/if}
     </div>
   {/if}
   <div bind:this={container} class="chart" style="height:{height}px"></div>
+  {#if stripHandle && hasBreadth}
+    {#each breadth as ma, i (ma)}
+      <BreadthPane
+        chart={stripHandle.chart}
+        candles={stripHandle.candles}
+        bars={history}
+        {ma}
+        height={breadthHeight}
+        showTimeAxis={showTimeAxis && i === breadth.length - 1}
+        axisWidth={BREADTH_AXIS_WIDTH}
+        onHover={stripHover}
+        register={registerStrip}
+      />
+    {/each}
+  {/if}
 </div>
 
 <style>

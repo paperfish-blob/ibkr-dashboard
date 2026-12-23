@@ -53,6 +53,19 @@ class Settings(BaseSettings):
     # How often the background task retries while Gateway is down.
     ib_reconnect_seconds: int = 30
 
+    # --- Market breadth (ABV/50, ABV/200 strips under the QQQ chart) ---
+    # Daily closes for the whole US stock universe, maintained by the sibling
+    # trading-dashboard project. Read in place and never written or copied:
+    # one ~120 MB parquet on disk is enough, and that project already keeps
+    # it fresh. Only the computed series (a small JSON) is cached here, and
+    # the breadth math and endpoint are this project's own.
+    breadth_close_path: Path = (
+        PROJECT_ROOT.parent / "trading-dashboard" / "backend" / "data" / "stock_close.parquet"
+    )
+    # First date a reading is computed for. Closes before it are still read
+    # as warm-up for the 200-day average. Covers every reachable IBKR year.
+    breadth_start: date = date(2019, 1, 1)
+
     @property
     def flex_configured(self) -> bool:
         return bool(self.flex_token and self.flex_query_id)

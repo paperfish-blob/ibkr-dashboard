@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import date
@@ -15,6 +16,8 @@ from . import aggregate, cache, positions as posmod
 from .config import PROJECT_ROOT, settings
 from .history import HistoryStatus, manager
 from .models import (
+    BreadthHistoryResponse,
+    BreadthStatus,
     CompanyInfoResult,
     FlexResult,
     MarketDataResult,
@@ -23,7 +26,7 @@ from .models import (
     SplitsResult,
     TransactionsResponse,
 )
-from .sources import company_info, market_data
+from .sources import breadth, company_info, market_data
 from .sources.gateway import monitor
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -35,11 +38,16 @@ FRONTEND_BUILD = PROJECT_ROOT / "frontend" / "build"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     monitor.start()
+    # Warm the breadth cache off the request path: a first computation after
+    # the parquet changes takes a second or two.
+    warm = asyncio.create_task(asyncio.to_thread(breadth.ensure))
     try:
         yield
     finally:
         await monitor.stop()
         await manager.stop()
+        if not warm.done():
+            warm.cancel()
 
 
 app = FastAPI(title="IBKR Realized P&L", lifespan=lifespan)
@@ -104,6 +112,21 @@ async def get_market_data_splits(symbol: str):
     put an old fill's price line on the same split-adjusted scale as its
     OHLCV bars, via yfinance."""
     return await market_data.fetch_splits(symbol)
+
+
+@app.get("/api/breadth/history", response_model=BreadthHistoryResponse)
+async def get_breadth_history(ma: int = Query(50, description="50 or 200")):
+    """Daily % of US stocks closing above their `ma`-day SMA -- see
+    sources/breadth.py."""
+    if ma not in breadth.MAS:
+        raise HTTPException(status_code=422, detail=f"ma must be one of {list(breadth.MAS)}")
+    return await breadth.history(ma)
+
+
+@app.get("/api/breadth/status", response_model=BreadthStatus)
+async def get_breadth_status():
+    """Where the close data comes from and how fresh it is."""
+    return await breadth.status()
 
 
 @app.get("/api/history", response_model=HistoryStatus)

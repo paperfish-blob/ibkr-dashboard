@@ -51,6 +51,9 @@
   }
   let { position, layout = "page", columns = 2, companyInfo = $bindable(null) }: Props = $props();
   const oneCol = $derived(layout === "panel" && columns === 1);
+  // Market breadth under the side panel's QQQ chart: % of US stocks above
+  // their 50- and 200-day averages.
+  const BREADTH_MAS = [50, 200];
 
   /** Which position this is -- the object itself is replaced on every
    *  positions poll, so identity can't be used to tell "a different
@@ -818,6 +821,8 @@
       apsPane={false}
       extendedAlerts={false}
       showTimeAxis={panel}
+      breadth={panel ? BREADTH_MAS : []}
+      breadthHeight={oneCol ? 76 : 90}
       bandRange={panel ? heldRange : null}
       bandLabel={null}
       bandOnTop

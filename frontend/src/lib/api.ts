@@ -284,6 +284,26 @@ export function splitAdjustedPrice(price: number, tradeDate: IsoDate, splits: St
   return price / ratio;
 }
 
+/** One session's market-breadth reading: `above` of `total` US stocks
+ *  closed above their N-day SMA, `pct` the same as a percentage. */
+export interface BreadthPoint {
+  date: IsoDate;
+  pct: number;
+  above: number;
+  total: number;
+}
+
+/** What GET /api/breadth/history returns. `ok: false` (no points) when the
+ *  shared close data can't be found or read; `as_of` is its last session,
+ *  which can trail the market. */
+export interface BreadthHistoryResponse {
+  ok: boolean;
+  ma: number;
+  as_of: IsoDate | null;
+  points: BreadthPoint[];
+  error: string;
+}
+
 const BASE = "";
 
 async function get<T>(path: string): Promise<T> {
@@ -317,6 +337,8 @@ export const api = {
     get<CompanyInfoResult>(`/api/market-data/company-info?symbol=${encodeURIComponent(symbol)}`),
   splits: (symbol: string): Promise<SplitsResult> =>
     get<SplitsResult>(`/api/market-data/splits?symbol=${encodeURIComponent(symbol)}`),
+  breadthHistory: (ma: number): Promise<BreadthHistoryResponse> =>
+    get<BreadthHistoryResponse>(`/api/breadth/history?ma=${ma}`),
   /** `started` is false when a download is already running -- only one runs
    *  at a time, and the message says which year holds the slot. */
   downloadYear: (year: number): Promise<{ started: boolean; message: string }> =>

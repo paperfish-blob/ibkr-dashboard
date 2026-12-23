@@ -11,6 +11,12 @@ It reads two sources and works with either one alone:
 | **Flex Web Service** | Historical realized P&L per trade | A token + query ID. No install. |
 | **IB Gateway** | Today's live realized P&L (`reqPnL`) | IB Gateway running and logged in. |
 
+The position side panel also shows **market breadth** (ABV/50 and ABV/200)
+under its QQQ chart. Those strips come from a price file kept by the sibling
+`trading-dashboard` project. They're optional: without that file the strips
+say so, and everything else works. See
+[Market breadth](#market-breadth-abv50-abv200).
+
 IB Gateway needs an interactive login each day, so it is down much of the
 time. That is expected: the dashboard falls back to Flex and shows a
 "Gateway disconnected" badge rather than failing.
@@ -30,6 +36,9 @@ language with the `ui-reference` dashboard.
   back to the single-file dashboard.
 - **An IBKR account** with a Flex Query and token (setup below). IB Gateway is
   optional.
+- **Optional, for the breadth strips:** a checkout of `trading-dashboard` next
+  to this one, with its stock data downloaded (see
+  [Market breadth](#market-breadth-abv50-abv200)).
 
 ## Quick start
 
@@ -137,6 +146,8 @@ Flex token is a credential. Restart the server after editing it.
 | `IB_CLIENT_ID` | `17` | No | API client ID; change it if another client already uses 17 |
 | `IB_ACCOUNT` | blank | No | Blank uses the first account Gateway reports |
 | `IB_RECONNECT_SECONDS` | `30` | No | Retry interval while Gateway is down |
+| `BREADTH_CLOSE_PATH` | `../trading-dashboard/backend/data/stock_close.parquet` | No | Where the stock-close parquet for the breadth strips is. Only needed if trading-dashboard isn't next to this project; use an absolute path |
+| `BREADTH_START` | `2019-01-01` | No | First date a breadth reading is calculated for. Earlier closes are still read to warm up the 200-day average |
 
 With `FLEX_TOKEN` or `FLEX_QUERY_ID` missing, Flex is treated as not
 configured and only the Gateway figure is available.
@@ -188,6 +199,69 @@ token limited to 10/minute, and takes 10–40s. A second request while one is
 running is refused with `{"started": false}` and a message saying which year
 holds the slot.
 
+## Market breadth (ABV/50, ABV/200)
+
+The two strips under the side panel's QQQ chart show, for each trading day,
+the percentage of US stocks that closed above their own 50-day (ABV/50) and
+200-day (ABV/200) simple moving average.
+
+### Where the data comes from
+
+The closes are read from **trading-dashboard's
+`backend/data/stock_close.parquet`**. This project reads that file where it
+is and never copies it, writes to it or refreshes it. There's one copy of the
+data on disk, and trading-dashboard maintains it.
+
+trading-dashboard builds the file itself (`services/market_data.py`):
+
+- **Universe:** every ticker on the Finviz screener with the industry filter
+  "Stocks only (ex-Funds)", about 5,600 US stocks.
+- **Prices:** daily closes from Yahoo Finance (yfinance), downloaded in
+  batches with `period="max"` and `auto_adjust=True`, so they're adjusted for
+  splits and dividends.
+- **Layout:** one row per trading day (a `Date` column, back to 1962) and one
+  column per ticker.
+- **Freshness:** trading-dashboard downloads it again once the file is more
+  than 7 days old (its `STOCK_DATA_MAX_AGE_DAYS` setting), or on demand with
+  its `POST /api/stock-data/refresh`. The strips therefore end on the file's
+  last day, and their label says "as of" that date when it's older than the
+  chart's last bar.
+
+If the file isn't there or can't be read, the strips show "Breadth data
+unavailable" and the rest of the dashboard is unaffected. If trading-dashboard
+lives somewhere else, set `BREADTH_CLOSE_PATH` in `.env`.
+
+### How it's calculated
+
+The calculation, the cache and the API are this project's own
+([sources/breadth.py](src/ibkr_pnl/sources/breadth.py)). The formula is the
+same as trading-dashboard's, so both apps show the same numbers:
+
+- A stock counts on a day when it has a close **and** a full N-day average.
+  A gap anywhere in the window leaves it out until it has N closes again.
+- It's "above" when that close is strictly greater than its average.
+- The reading is `above / total × 100`, rounded to one decimal.
+
+Only rows from `BREADTH_START` onward are used, plus 199 earlier days to warm
+up the 200-day average. The file is read 100 tickers at a time, so working it
+out takes under a second and about 120 MB of memory at its peak. The result
+is saved to `.cache/breadth_history.json` and reused, including after a
+restart, until the parquet changes. The server also works it out in the
+background when it starts.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/breadth/history?ma=50` (or `200`) | `{ok, ma, as_of, points: [{date, pct, above, total}], error}` |
+| `GET /api/breadth/status` | the parquet path, whether it was found, its last date, the ticker count, when the series was last worked out, and any error |
+
+`total` on each point is how many stocks backed that reading. The universe
+is today's listings, so companies that have since been delisted are missing
+from older dates, and older readings lean slightly high.
+
+Checked on 2026-12-23 against trading-dashboard's own breadth calculation:
+every one of the 2,003 sessions since 2019 matched exactly, for both ABV/50
+and ABV/200.
+
 ## Verifying the numbers
 
 The test that actually matters is a cross-check against IBKR itself:
@@ -220,8 +294,9 @@ uv run pytest
 ```
 
 Covers the Flex parser (including expired-token envelopes and the
-multiple-levels-of-detail trap) and the merge rule (including the
-Gateway-plus-Flex double-count case).
+multiple-levels-of-detail trap), the merge rule (including the
+Gateway-plus-Flex double-count case), and the breadth calculation on small
+made-up price files (warm-up, gaps, batching, caching, a missing file).
 
 ## Layout
 
@@ -231,6 +306,7 @@ src/ibkr_pnl/
   models.py           shared data model
   sources/flex.py     SendRequest -> poll GetStatement -> parse
   sources/gateway.py  persistent ib_async connection, reqPnL subscription
+  sources/breadth.py  ABV/50 + ABV/200 from trading-dashboard's close parquet
   cache.py            per-year disk cache + failure backoff
   history.py          per-year downloads, one at a time
   aggregate.py        merges both sources
@@ -246,6 +322,8 @@ frontend/
   src/lib/format.ts               money/date formatters, tone helper
   src/lib/stores.ts               data stores + persisted filter preference
   src/lib/components/             PageHeader, SegToggle, ledger, chart, badges
+  src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
+  src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
 ```
 
 ## Notes
