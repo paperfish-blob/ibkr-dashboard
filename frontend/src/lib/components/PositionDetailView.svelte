@@ -13,6 +13,8 @@
    */
   import { untrack } from "svelte";
   import SkeletonCard from "./SkeletonCard.svelte";
+  import SegToggle from "./SegToggle.svelte";
+  import { posEntryLabels, type EntryLabels } from "$lib/stores";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
     fmtFullDate,
@@ -723,10 +725,31 @@
   // of a stack of labels on a single candle. Built from primitives so a
   // poll that changes nothing hands the charts the same objects.
   const heldRange = $derived(heldFrom && heldTo ? { from: heldFrom, to: heldTo } : null);
-  const entryRefPrice = $derived(entryPx !== null && heldFrom ? splitAdjustedPrice(entryPx, heldFrom, splits) : null);
-  const entryLine = $derived(
-    entryRefPrice === null ? null : { price: entryRefPrice, label: "Entry", color: "#5b6cff" },
+  // Each buy as its own short dashed line at its own (split-adjusted)
+  // fill price -- no average entry. Built from primitives, so the 30s
+  // positions poll replacing these objects doesn't redraw the chart.
+  const entrySegmentsKey = $derived(
+    chronoRows
+      .filter((r) => r.kind === "entry" && r.price !== null)
+      .map((r) => {
+        const price = splitAdjustedPrice(r.price!, r.leg.trade_date, splits);
+        const color = legColor("entry", sideClass(r.leg.buy_sell) === "sell", 0);
+        return [r.leg.trade_date, price, r.tag, `${r.tag} ${fmtPriceLike(price, position.currency, 2)}`, color].join("|");
+      })
+      .join(";"),
   );
+  const entrySegments = $derived(
+    entrySegmentsKey
+      ? entrySegmentsKey.split(";").map((row) => {
+          const [date, price, tag, text, color] = row.split("|");
+          return { date, price: Number(price), tag, text, color };
+        })
+      : [],
+  );
+  const ENTRY_LABEL_OPTIONS = [
+    { label: "On line", value: "line" },
+    { label: "On axis", value: "axis" },
+  ];
   const panelMarkersKey = $derived.by(() => {
     // One marker per day and letter: a day with W1, W2 and L3 shows
     // "W1–2" and "L3"; numbers that skip (W1, W3) are listed, not ranged.
@@ -899,6 +922,16 @@
       <span class="chart-title">{panel ? `${position.symbol} · 1D` : "1D"}</span>
       <span class="chart-sub">Daily Chart</span>
     </div>
+    {#if panel && marketData?.ok && entrySegments.length}
+      <div class="entry-labels">
+        <SegToggle
+          label="Entry price"
+          options={ENTRY_LABEL_OPTIONS}
+          active={$posEntryLabels}
+          onChange={(v) => posEntryLabels.set(v as EntryLabels)}
+        />
+      </div>
+    {/if}
     {#if panel && marketData?.ok}
       <!-- The panel opens on the trade's own window, so its headline is the
            move across that window, like QQQ's beside it. -->
@@ -933,7 +966,8 @@
       bandRange={panel ? heldRange : null}
       bandLabel="Held"
       bandOnTop
-      referenceLine={panel ? entryLine : null}
+      entrySegments={panel ? entrySegments : []}
+      entryLabels={$posEntryLabels}
       onCrosshairMove={reportCrosshair}
       syncCrosshairTime={syncedCrosshair}
       onVisibleRangeChange={reportRange}
@@ -1454,6 +1488,18 @@
   }
   .chart-headline {
     text-align: right;
+  }
+  /* Between the title and the headline, compact enough for the toolbar. */
+  .entry-labels {
+    margin-left: auto;
+    align-self: center;
+  }
+  .entry-labels :global(.seg-label) {
+    padding: 4px 8px;
+  }
+  .entry-labels :global(.seg-btn) {
+    padding: 4px 9px;
+    font-size: var(--text-2xs);
   }
   .chart-headline-val {
     font-size: var(--text-2lg);

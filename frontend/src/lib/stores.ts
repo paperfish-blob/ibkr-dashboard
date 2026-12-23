@@ -184,6 +184,13 @@ export const posGroupBy = persisted<PosGroupBy>("ibkr.pos.groupBy", "exit");
  *  kept for the next position and the next visit. */
 export const posPanelWidth = persisted<number | "full">("ibkr.pos.panelWidth", 1240);
 
+export type EntryLabels = "line" | "axis";
+
+/** Where the side panel's daily chart writes each buy's price: on the end
+ *  of its short entry line ("line", the default) or as a tag on the price
+ *  axis ("axis"). */
+export const posEntryLabels = persisted<EntryLabels>("ibkr.pos.entryLabels", "line");
+
 export type MonthlyPnlView = "charts" | "table";
 
 /** Layout the Monthly panel (MonthlyPnL.svelte) renders in -- stacked bar

@@ -47,6 +47,18 @@
     PARABOLIC_COLORS,
   } from "$lib/indicators";
 
+  /** A buy to draw as a short dashed line at its own price. */
+  interface EntrySegment {
+    /** "YYYY-MM-DD" of the fill; the line runs ENTRY_HALF_BARS bars either side. */
+    date: string;
+    price: number;
+    /** Short tag for the axis label, e.g. "E1". */
+    tag: string;
+    /** Full label written on the line, e.g. "E1 $62.50". */
+    text: string;
+    color: string;
+  }
+
   interface TradeMarker {
     time: string;
     label: string;
@@ -130,6 +142,12 @@
     breadth?: number[];
     /** Plot height of each breadth strip, not counting a date axis. */
     breadthHeight?: number;
+    /** Each buy as a short dashed line at its own price, a few bars either
+     *  side of its date -- instead of one line across the whole chart. */
+    entrySegments?: EntrySegment[];
+    /** Where those lines' prices show: written on the end of each line, or
+     *  as tags on the price axis. */
+    entryLabels?: "line" | "axis";
   }
   let {
     history,
@@ -154,7 +172,11 @@
     syncVisibleRange = null,
     breadth = [],
     breadthHeight = 96,
+    entrySegments = [],
+    entryLabels = "line",
   }: Props = $props();
+
+  const ENTRY_HALF_BARS = 5;
 
   // By value, so a fresh but equal array from the parent isn't a rebuild.
   const breadthKey = $derived(breadth.join(","));
@@ -528,6 +550,15 @@
       drivingUntil = performance.now() + DRIVE_GRACE_MS;
     };
     window.addEventListener("pointerup", release, { signal: interactAbort.signal });
+    // Dragging the price axis rescales it without any range event, so the
+    // entry labels are re-placed on every move while a pointer is held.
+    container.addEventListener(
+      "pointermove",
+      () => {
+        if (pointerHeld && entryOverlay.length) requestAnimationFrame(updateEntryOverlay);
+      },
+      { signal: interactAbort.signal },
+    );
     window.addEventListener("pointercancel", release, { signal: interactAbort.signal });
 
     restoreView = () => {
@@ -547,6 +578,9 @@
     });
 
     chart.timeScale().subscribeVisibleLogicalRangeChange(updateBand);
+    // The entry labels follow the price scale too, which re-fits to the new
+    // window when this paints -- so they're placed after that paint.
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(updateEntryOverlay));
 
     chart.subscribeCrosshairMove((param: MouseEventParams<Time>) => {
       const t = param.time !== undefined ? timeToIso(param.time) : null;
@@ -570,6 +604,7 @@
       if (container && chart) {
         chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
         updateBand();
+        requestAnimationFrame(updateEntryOverlay);
       }
     });
     resizeObs.observe(container);
@@ -577,6 +612,110 @@
     chartVersionCounter += 1;
     chartVersion = chartVersionCounter;
     stripHandle = { chart, candles };
+  });
+
+  // ── Entry lines ──────────────────────────────────────────────────────
+  // The dashed line itself is a line series spanning just those bars, so it
+  // pans and zooms with the candles exactly and counts toward the price
+  // scale's fit. Its end ticks and on-line label are an HTML overlay,
+  // placed from the chart's coordinates (the library can't draw either).
+  const entryKey = $derived(
+    entrySegments.map((e) => `${e.date}|${e.price}|${e.tag}|${e.text}|${e.color}`).join(";") + `#${entryLabels}`,
+  );
+  let entrySeries: { chart: IChartApi; series: ISeriesApi<"Line">[] } | null = null;
+  let entryResolved: (EntrySegment & { from: string; to: string })[] = [];
+  let entryOverlay = $state<{ x1: number; x2: number; y: number; labelX: number; labelY: number; text: string; color: string }[]>(
+    [],
+  );
+
+  function updateEntryOverlay() {
+    const series = entrySeries?.series;
+    if (!chart || !series || entrySeries?.chart !== chart || !entryResolved.length) {
+      entryOverlay = [];
+      return;
+    }
+    const ts = chart.timeScale();
+    const plotW = ts.width();
+    const plotH = (container?.clientHeight ?? height) - (ownTimeAxis ? 26 : 0);
+    const out: typeof entryOverlay = [];
+    entryResolved.forEach((e, i) => {
+      const x1 = ts.timeToCoordinate(e.from as unknown as Time);
+      const x2 = ts.timeToCoordinate(e.to as unknown as Time);
+      const y = series[i]?.priceToCoordinate(e.price);
+      if (x1 === null || x2 === null || y === null || y === undefined) return;
+      if (x2 < 0 || x1 > plotW || y < 0 || y > plotH) return;
+      out.push({ x1, x2, y, labelX: x2 + 6, labelY: y, text: e.text, color: e.color });
+    });
+    if (entryLabels === "line") {
+      // Labels for buys at nearly the same price would overlap: stack them,
+      // top to bottom, keeping each as close to its own line as it can.
+      const LABEL_H = 17;
+      const widthOf = (t: string) => 12 + t.length * 6;
+      const placed: { x0: number; x1: number; y: number }[] = [];
+      for (const o of [...out].sort((a, b) => a.y - b.y)) {
+        const w = widthOf(o.text);
+        o.labelX = Math.max(2, Math.min(o.labelX, plotW - w - 4));
+        let y = o.y;
+        for (const p of placed) {
+          if (o.labelX < p.x1 && o.labelX + w > p.x0 && Math.abs(y - p.y) < LABEL_H) y = p.y + LABEL_H;
+        }
+        o.labelY = y;
+        placed.push({ x0: o.labelX, x1: o.labelX + w, y });
+      }
+    }
+    entryOverlay = out;
+  }
+
+  $effect(() => {
+    chartVersion;
+    entryKey;
+    const segs = untrack(() => entrySegments);
+    const mode = untrack(() => entryLabels);
+    const bars = untrack(() => history) ?? [];
+    if (!chart) return;
+    if (entrySeries?.chart === chart) {
+      for (const s of entrySeries.series) chart.removeSeries(s);
+    }
+    entrySeries = null;
+    entryResolved = [];
+    if (!segs.length || !bars.length) {
+      entryOverlay = [];
+      return;
+    }
+    const last = bars.length - 1;
+    const series: ISeriesApi<"Line">[] = [];
+    for (const e of segs) {
+      // The fill's own bar: the first on or after its date.
+      let i = bars.findIndex((b) => b.time >= e.date);
+      if (i < 0) continue;
+      const i0 = Math.max(0, i - ENTRY_HALF_BARS);
+      const i1 = Math.min(last, i + ENTRY_HALF_BARS);
+      const line = chart.addLineSeries({
+        color: e.color,
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      });
+      line.setData(bars.slice(i0, i1 + 1).map((b) => ({ time: b.time as unknown as Time, value: e.price })));
+      if (mode === "axis") {
+        line.createPriceLine({
+          price: e.price,
+          color: e.color,
+          lineVisible: false,
+          lineWidth: 1,
+          axisLabelVisible: true,
+          title: e.tag,
+        });
+      }
+      series.push(line);
+      entryResolved.push({ ...e, from: bars[i0].time, to: bars[i1].time });
+    }
+    entrySeries = { chart, series };
+    updateEntryOverlay();
+    const raf = requestAnimationFrame(() => requestAnimationFrame(updateEntryOverlay));
+    return () => cancelAnimationFrame(raf);
   });
 
   // What the breadth strips attach to -- reactive, unlike `chart` itself,
@@ -786,6 +925,23 @@
     </div>
   {/if}
   <div bind:this={container} class="chart" style="height:{height}px"></div>
+  {#if entryOverlay.length}
+    <div class="entry-overlay" aria-hidden="true" style="height:{height - (ownTimeAxis ? 26 : 0)}px">
+      {#each entryOverlay as o, i (i)}
+        <span class="entry-tick" style="left:{o.x1}px;top:{o.y}px;background:{o.color}"></span>
+        <span class="entry-tick" style="left:{o.x2}px;top:{o.y}px;background:{o.color}"></span>
+        {#if entryLabels === "line"}
+          {#if Math.abs(o.labelY - o.y) > 1}
+            <span
+              class="entry-leader"
+              style="left:{o.labelX - 5}px;top:{Math.min(o.y, o.labelY)}px;height:{Math.abs(o.labelY - o.y)}px;background:{o.color}"
+            ></span>
+          {/if}
+          <span class="entry-label" style="left:{o.labelX}px;top:{o.labelY}px;color:{o.color};border-color:{o.color}">{o.text}</span>
+        {/if}
+      {/each}
+    </div>
+  {/if}
   {#if stripHandle && hasBreadth}
     {#each breadth as ma, i (ma)}
       <BreadthPane
@@ -872,6 +1028,40 @@
      button (3). */
   .band.on-top {
     z-index: 3;
+  }
+  /* Above the canvases, below the legend's reset button; never takes the
+     pointer, so hover and drag still reach the chart. */
+  .entry-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .entry-tick {
+    position: absolute;
+    width: 1.5px;
+    height: 8px;
+    transform: translate(-50%, -50%);
+  }
+  .entry-leader {
+    position: absolute;
+    width: 1px;
+  }
+  .entry-label {
+    position: absolute;
+    transform: translateY(-50%);
+    padding: 1px 6px;
+    border: 1px solid;
+    border-radius: 99px;
+    background: #fff;
+    font-size: 10px;
+    font-weight: var(--weight-bold);
+    line-height: 13px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .band-label {
     position: absolute;
