@@ -4,7 +4,8 @@
    * /positions/detail -- in a full-height panel docked to the right edge, so
    * a list page can show one position without navigating away from it.
    * Non-modal: the page behind stays usable, so clicking another ticker just
-   * swaps what the panel shows.
+   * swaps what the panel shows -- and a click anywhere else outside the
+   * panel closes it.
    *
    * Keys while open: Escape closes, Up/Down step to the previous/next
    * position (left alone while typing in a field or the command palette),
@@ -92,6 +93,18 @@
     scrollEl?.scrollTo({ top: 0 });
   });
 
+  // A press outside the panel closes it, except on a ticker link (that
+  // swaps the panel to the other position instead), inside the command
+  // palette, or on the page's own scrollbar.
+  function handleOutsidePointer(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const target = e.target as Element | null;
+    if (!target || panelEl?.contains(target)) return;
+    if (target.closest(".sym-link, [role='dialog']")) return;
+    if (e.clientX >= document.documentElement.clientWidth) return;
+    onClose();
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     if (e.defaultPrevented) return;
     if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
@@ -109,6 +122,7 @@
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
+<svelte:document onpointerdown={handleOutsidePointer} />
 
 <aside
   class="side-panel"
