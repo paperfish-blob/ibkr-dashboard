@@ -1,3 +1,4 @@
+import { readable } from "svelte/store";
 import { api, type BreadthHistoryResponse } from "$lib/api";
 import { parseISODay } from "$lib/format";
 
@@ -57,3 +58,29 @@ function onlyWeekendBetween(older: string, newer: string): boolean {
   }
   return true;
 }
+
+export interface BreadthLookups {
+  /** Both series loaded -- false until then, and for good when the shared
+   *  close data can't be read. */
+  ok: boolean;
+  /** ABV/50 and ABV/200 at the close before a day (see breadthBefore). */
+  at50: (day: string) => number | null;
+  at200: (day: string) => number | null;
+}
+
+const NO_BREADTH: BreadthLookups = { ok: false, at50: () => null, at200: () => null };
+
+/** ABV/50 and ABV/200 lookups shared by everything that reads breadth at a
+ *  trade's entry -- the Positions table's columns and its filter. */
+export const breadthLookups = readable<BreadthLookups>(NO_BREADTH, (set) => {
+  if (typeof window === "undefined") return;
+  let live = true;
+  Promise.all([loadBreadth(50), loadBreadth(200)])
+    .then(([a, b]) => {
+      if (live && a.ok && b.ok) set({ ok: true, at50: breadthBefore(a), at200: breadthBefore(b) });
+    })
+    .catch(() => {});
+  return () => {
+    live = false;
+  };
+});

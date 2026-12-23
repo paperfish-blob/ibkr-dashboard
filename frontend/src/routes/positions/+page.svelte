@@ -33,9 +33,16 @@
     posAssetCategories,
     posStreakIncludePartial,
     posStreakLossLines,
+    posAbv50,
+    posAbv200,
+    ANY_BREADTH,
+    breadthRange,
+    isAnyBreadth,
+    type BreadthRange,
     type PosFilter,
     type PosGroupBy,
   } from "$lib/stores";
+  import { breadthLookups } from "$lib/breadth";
 
   const POLL_MS = 30_000;
 
@@ -121,6 +128,12 @@
 
     const assetCat = qs.get("assetCat");
     if (assetCat) posAssetCategories.set(assetCat.split(",").filter(Boolean));
+
+    // "20-40": ABV/50 (or ABV/200) at entry between 20% and 40%.
+    for (const [key, store] of [["abv50", posAbv50], ["abv200", posAbv200]] as const) {
+      const m = qs.get(key)?.match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/);
+      if (m) store.set(breadthRange([m[1], m[2]]));
+    }
   }
 
   function resetAllFilters() {
@@ -134,6 +147,8 @@
     posDateTo.set(null);
     posAssetCategories.set([]);
     posStreakIncludePartial.set(true);
+    posAbv50.set(ANY_BREADTH);
+    posAbv200.set(ANY_BREADTH);
   }
 
   // Seed filters from the URL once, on load. The sync effect below never
@@ -197,6 +212,8 @@
     if ($posDateTo) parts.push(`dateTo=${$posDateTo}`);
     if ($posAssetCategories.length > 0) parts.push(`assetCat=${$posAssetCategories.join(",")}`);
     if (!$posStreakIncludePartial) parts.push("partials=0");
+    if (!isAnyBreadth(abv50Range)) parts.push(`abv50=${abv50Range.join("-")}`);
+    if (!isAnyBreadth(abv200Range)) parts.push(`abv200=${abv200Range.join("-")}`);
 
     const qs = parts.join("&");
     goto(qs ? `/positions?${qs}` : "/positions", {
@@ -256,7 +273,20 @@
     return d;
   }
 
-  const filtered = $derived.by(() => {
+  // Breadth at entry: a range only filters once the series has loaded --
+  // until then (or with no shared close data at all) it can't be judged,
+  // and hiding every position would be worse than ignoring it.
+  const abv50Range = $derived(breadthRange($posAbv50));
+  const abv200Range = $derived(breadthRange($posAbv200));
+  const breadthActive = $derived($breadthLookups.ok && !(isAnyBreadth(abv50Range) && isAnyBreadth(abv200Range)));
+  /** [ABV/50, ABV/200] at the close before a position's entry. */
+  function breadthAtEntry(p: Position): [number | null, number | null] {
+    return p.open_date ? [$breadthLookups.at50(p.open_date), $breadthLookups.at200(p.open_date)] : [null, null];
+  }
+  const inRange = (v: number | null, r: BreadthRange) => isAnyBreadth(r) || (v !== null && v >= r[0] && v <= r[1]);
+
+  /** Everything but the breadth filter -- what its bars and counts show. */
+  const beforeBreadth = $derived.by(() => {
     const all = $positions?.positions ?? [];
     const byStatus = all.filter((p) => {
       if ($posFilter === "open") return p.is_open;
@@ -282,6 +312,12 @@
       : bySide;
     return $posCarryInOnly ? byCategory.filter((p) => p.is_carry_in) : byCategory;
   });
+  const breadthValues = $derived($breadthLookups.ok ? beforeBreadth.map(breadthAtEntry) : []);
+  const filtered = $derived(
+    breadthActive
+      ? beforeBreadth.filter((_, i) => inRange(breadthValues[i][0], abv50Range) && inRange(breadthValues[i][1], abv200Range))
+      : beforeBreadth,
+  );
 
   const total = $derived(
     filtered.reduce((sum, p) => sum + (p.realized_pnl === null ? 0 : num(p.realized_pnl)), 0),
@@ -431,6 +467,14 @@
           activeCategories={$posAssetCategories}
           onCategoriesChange={(next) => posAssetCategories.set(next)}
           matchCount={filtered.length}
+          breadth={$breadthLookups.ok
+            ? {
+                values: breadthValues,
+                abv50: abv50Range,
+                abv200: abv200Range,
+                onChange: (ma, r) => (ma === 50 ? posAbv50 : posAbv200).set(r),
+              }
+            : undefined}
         />
         {#if carryInCount > 0}
           <button

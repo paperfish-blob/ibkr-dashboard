@@ -1,7 +1,23 @@
+<script lang="ts" module>
+  import type { BreadthRange } from "$lib/stores";
+
+  /** The breadth-at-entry section's data -- left out when the breadth
+   *  series can't be loaded, which hides the section. */
+  export interface BreadthFilterProps {
+    /** [ABV/50, ABV/200] at entry for each position the other filters
+     *  leave, null where there's no reading. */
+    values: [number | null, number | null][];
+    abv50: BreadthRange;
+    abv200: BreadthRange;
+    onChange: (ma: 50 | 200, range: BreadthRange) => void;
+  }
+</script>
+
 <script lang="ts">
   /**
    * Consolidated "Filters" popover for the Positions page -- date range,
-   * side (long/short), and asset category together behind one pill with a
+   * side (long/short), asset category and breadth at entry (ABV/50,
+   * ABV/200; see BreadthRangeFilter) together behind one pill with a
    * count badge, rather than each as its own toolbar control. Symbol stays
    * as its own SymbolFilter pill since that's the one people reach for
    * constantly; these three are reached for less often and would otherwise
@@ -9,7 +25,9 @@
    * a date range, so "which dates" has exactly one home: this popover's
    * own date range section.
    */
-  import type { PosSide } from "$lib/stores";
+  import { ANY_BREADTH, isAnyBreadth, type PosSide } from "$lib/stores";
+  import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
+
 
   interface Props {
     dateFrom: string | null;
@@ -26,6 +44,7 @@
      *  shown in the popover footer so a change's effect is visible without
      *  closing the popover. */
     matchCount: number;
+    breadth?: BreadthFilterProps;
   }
   let {
     dateFrom,
@@ -37,13 +56,15 @@
     activeCategories,
     onCategoriesChange,
     matchCount,
+    breadth,
   }: Props = $props();
 
   let open = $state(false);
   let container: HTMLDivElement | undefined = $state();
 
   const activeCount = $derived(
-    (dateFrom || dateTo ? 1 : 0) + (side !== "all" ? 1 : 0) + (activeCategories.length > 0 ? 1 : 0),
+    (dateFrom || dateTo ? 1 : 0) + (side !== "all" ? 1 : 0) + (activeCategories.length > 0 ? 1 : 0) +
+      (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0),
   );
 
   const categoryList = $derived([...categories.keys()].sort((a, b) => (categories.get(b) ?? 0) - (categories.get(a) ?? 0)));
@@ -56,7 +77,11 @@
     onDateChange(null, null);
     onSideChange("all");
     onCategoriesChange([]);
+    breadth?.onChange(50, ANY_BREADTH);
+    breadth?.onChange(200, ANY_BREADTH);
   }
+  const values50 = $derived(breadth?.values.map((v) => v[0]) ?? []);
+  const values200 = $derived(breadth?.values.map((v) => v[1]) ?? []);
 
   // "YYYY-MM-DD" in local time, matching how open_date/exit_date already
   // read on the wire -- Date#toISOString would shift by the viewer's UTC
@@ -164,6 +189,18 @@
         </div>
       {/if}
 
+      {#if breadth}
+        <div class="sec breadth">
+          <div class="sec-label">
+            Breadth at entry <span class="sec-hint">close before the buy</span>
+          </div>
+          <div class="measures">
+            <BreadthRangeFilter label="ABV/50" values={values50} range={breadth.abv50} onChange={(r) => breadth.onChange(50, r)} />
+            <BreadthRangeFilter label="ABV/200" values={values200} range={breadth.abv200} onChange={(r) => breadth.onChange(200, r)} />
+          </div>
+        </div>
+      {/if}
+
       <div class="foot">
         <button class="clear-link" onclick={clearAll} disabled={activeCount === 0}>Clear all</button>
         <span class="match-count">{matchCount} position{matchCount === 1 ? "" : "s"}</span>
@@ -217,7 +254,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    width: 300px;
+    width: 332px;
     background: var(--surface);
     border: 1px solid var(--border-08);
     border-radius: var(--radius-md);
@@ -230,6 +267,22 @@
   }
   .sec:last-of-type {
     margin-bottom: 0;
+  }
+  .sec.breadth {
+    padding-top: 12px;
+    border-top: 1px solid var(--border-05);
+  }
+  .measures {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .sec-hint {
+    margin-left: 4px;
+    font-weight: var(--weight-medium);
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--dim-35);
   }
   .sec-label {
     font-size: var(--text-2xs);

@@ -171,6 +171,29 @@ export const posDateTo = persisted<string | null>("ibkr.pos.dateTo", null);
  *  as posSymbols -- empty means every category. */
 export const posAssetCategories = persisted<string[]>("ibkr.pos.assetCategories", []);
 
+/** An ABV reading range, in %, both ends inclusive. */
+export type BreadthRange = [number, number];
+export const ANY_BREADTH: BreadthRange = [0, 100];
+
+/** Breadth-at-entry filters for the Positions page: keep positions whose
+ *  ABV/50 (or ABV/200) at the close before entry falls in the range.
+ *  [0, 100] -- the default -- filters nothing. */
+export const posAbv50 = persisted<BreadthRange>("ibkr.pos.abv50", ANY_BREADTH);
+export const posAbv200 = persisted<BreadthRange>("ibkr.pos.abv200", ANY_BREADTH);
+
+/** A stored or typed range made safe to use: numbers, clamped to 0-100,
+ *  low end first. */
+export function breadthRange(r: unknown): BreadthRange {
+  const pick = (v: unknown, d: number) => (Number.isFinite(Number(v)) ? Math.min(100, Math.max(0, Number(v))) : d);
+  const [a, b] = Array.isArray(r) ? r : [];
+  const lo = pick(a, 0);
+  const hi = pick(b, 100);
+  return lo <= hi ? [lo, hi] : [hi, lo];
+}
+export function isAnyBreadth(r: BreadthRange): boolean {
+  return r[0] <= 0 && r[1] >= 100;
+}
+
 export type PosGroupBy = "exit" | "entry";
 
 /** Which date the Positions table's day bands key off. "exit" matches money

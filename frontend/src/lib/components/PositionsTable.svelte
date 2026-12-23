@@ -78,9 +78,9 @@
     toneOf,
     EM_DASH,
   } from "$lib/format";
-  import { positionDetailParams, type BreadthHistoryResponse, type Position, type PositionLeg } from "$lib/api";
+  import { positionDetailParams, type Position, type PositionLeg } from "$lib/api";
   import { posBreadthMode, type BreadthMode, type PosGroupBy } from "$lib/stores";
-  import { breadthBefore, loadBreadth } from "$lib/breadth";
+  import { breadthLookups } from "$lib/breadth";
   import { breadthLevelColor } from "$lib/breadthZones";
   import SegToggle from "./SegToggle.svelte";
 
@@ -156,19 +156,9 @@
   // on each day's row in the same two columns (posBreadthMode). The columns
   // only appear once the series has loaded: without the shared close data
   // there's nothing to show.
-  let abv50 = $state<BreadthHistoryResponse | null>(null);
-  let abv200 = $state<BreadthHistoryResponse | null>(null);
-  $effect(() => {
-    let live = true;
-    loadBreadth(50).then((r) => live && (abv50 = r)).catch(() => {});
-    loadBreadth(200).then((r) => live && (abv200 = r)).catch(() => {});
-    return () => {
-      live = false;
-    };
-  });
-  const showBreadth = $derived(!!abv50?.ok && !!abv200?.ok);
-  const before50 = $derived(breadthBefore(abv50));
-  const before200 = $derived(breadthBefore(abv200));
+  const showBreadth = $derived($breadthLookups.ok);
+  const before50 = $derived($breadthLookups.at50);
+  const before200 = $derived($breadthLookups.at200);
   const breadthOnDays = $derived($posBreadthMode === "days");
   const BREADTH_OPTIONS = [
     { label: "Columns", value: "columns" },
