@@ -4,29 +4,26 @@
    * on, each removable, with how many positions they leave -- shown only
    * while a range is set (the caller decides).
    */
-  import { ANY_BREADTH, isAnyBreadth, type BreadthRange } from "$lib/stores";
+  import { ANY_BREADTH, describeBreadth, isAnyBreadth, type BreadthRange } from "$lib/stores";
 
   interface Props {
     abv50: BreadthRange;
     abv200: BreadthRange;
-    onChange: (ma: 50 | 200, range: BreadthRange) => void;
+    not50?: boolean;
+    not200?: boolean;
+    onChange: (ma: 50 | 200, range: BreadthRange, not: boolean) => void;
     matched: number;
     total: number;
     /** Months whose P&L sign the filter flips (in range vs all positions). */
     flips?: number;
   }
-  let { abv50, abv200, onChange, matched, total, flips = 0 }: Props = $props();
+  let { abv50, abv200, not50 = false, not200 = false, onChange, matched, total, flips = 0 }: Props = $props();
 
-  const fmt = (v: number) => String(Math.round(v * 10) / 10);
-  function describe(ma: 50 | 200, [lo, hi]: BreadthRange): string {
-    const span = lo <= 0 ? `under ${fmt(hi)}%` : hi >= 100 ? `over ${fmt(lo)}%` : `${fmt(lo)}–${fmt(hi)}%`;
-    return `ABV/${ma} ${span}`;
-  }
   const chips = $derived(
     (
       [
-        [50, abv50],
-        [200, abv200],
+        [50, abv50, not50],
+        [200, abv200, not200],
       ] as const
     ).filter(([, r]) => !isAnyBreadth(r)),
   );
@@ -34,10 +31,10 @@
 
 <div class="row">
   <span class="lbl">Breadth at entry</span>
-  {#each chips as [ma, r] (ma)}
+  {#each chips as [ma, r, not] (ma)}
     <span class="chip">
-      {describe(ma, r)}
-      <button class="x" onclick={() => onChange(ma, ANY_BREADTH)} aria-label="Remove the ABV/{ma} range">×</button>
+      {describeBreadth(ma, r, not)}
+      <button class="x" onclick={() => onChange(ma, ANY_BREADTH, false)} aria-label="Remove the ABV/{ma} range">×</button>
     </span>
   {/each}
   <span class="note">

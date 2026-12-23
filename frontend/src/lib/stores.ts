@@ -186,6 +186,13 @@ export const posAbv200 = persisted<BreadthRange>("ibkr.pos.abv200", ANY_BREADTH)
 export const overviewAbv50 = persisted<BreadthRange>("ibkr.posOverview.abv50", ANY_BREADTH);
 export const overviewAbv200 = persisted<BreadthRange>("ibkr.posOverview.abv200", ANY_BREADTH);
 
+/** "Not": keep the readings OUTSIDE that measure's range instead. Ignored
+ *  while the range is Any (nothing lies outside 0-100). */
+export const posAbv50Not = persisted<boolean>("ibkr.pos.abv50Not", false);
+export const posAbv200Not = persisted<boolean>("ibkr.pos.abv200Not", false);
+export const overviewAbv50Not = persisted<boolean>("ibkr.posOverview.abv50Not", false);
+export const overviewAbv200Not = persisted<boolean>("ibkr.posOverview.abv200Not", false);
+
 /** A stored or typed range made safe to use: numbers, clamped to 0-100,
  *  low end first. */
 export function breadthRange(r: unknown): BreadthRange {
@@ -197,6 +204,46 @@ export function breadthRange(r: unknown): BreadthRange {
 }
 export function isAnyBreadth(r: BreadthRange): boolean {
   return r[0] <= 0 && r[1] >= 100;
+}
+
+/** Whether a reading passes one measure's filter. With `not`, strictly
+ *  outside the range: an end value is inside it. No reading never passes a
+ *  set range, either way round -- it is neither inside nor outside. */
+export function breadthMatches(v: number | null, r: BreadthRange, not = false): boolean {
+  if (isAnyBreadth(r)) return true;
+  if (v === null) return false;
+  const inside = v >= r[0] && v <= r[1];
+  return not ? !inside : inside;
+}
+
+const fmtPct = (v: number) => String(Math.round(v * 10) / 10);
+
+/** How a set filter reads, e.g. "ABV/50 30–50%", "ABV/50 under 50%" (Not
+ *  50–100: one-sided, so just its other side), "ABV/50 outside 30–70%". */
+export function describeBreadth(ma: 50 | 200, [lo, hi]: BreadthRange, not = false): string {
+  const span = not
+    ? lo <= 0
+      ? `over ${fmtPct(hi)}%`
+      : hi >= 100
+        ? `under ${fmtPct(lo)}%`
+        : `outside ${fmtPct(lo)}–${fmtPct(hi)}%`
+    : lo <= 0
+      ? `under ${fmtPct(hi)}%`
+      : hi >= 100
+        ? `over ${fmtPct(lo)}%`
+        : `${fmtPct(lo)}–${fmtPct(hi)}%`;
+  return `ABV/${ma} ${span}`;
+}
+
+/** A filter in a page link: "20-40", or "!50-100" for Not. */
+export function breadthParam(r: BreadthRange, not = false): string {
+  return `${not ? "!" : ""}${r[0]}-${r[1]}`;
+}
+export function parseBreadthParam(raw: string | null): { range: BreadthRange; not: boolean } | null {
+  const m = raw?.match(/^(!?)(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const range = breadthRange([m[2], m[3]]);
+  return { range, not: m[1] === "!" && !isAnyBreadth(range) };
 }
 
 export type PosGroupBy = "exit" | "entry";

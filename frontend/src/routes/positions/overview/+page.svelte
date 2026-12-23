@@ -41,6 +41,10 @@
     type MonthlyPnlView,
     overviewAbv50,
     overviewAbv200,
+    overviewAbv50Not,
+    overviewAbv200Not,
+    breadthMatches,
+    breadthParam,
     breadthRange,
     isAnyBreadth,
     type BreadthRange,
@@ -257,7 +261,6 @@
   const abv50Range = $derived(breadthRange($overviewAbv50));
   const abv200Range = $derived(breadthRange($overviewAbv200));
   const breadthActive = $derived($breadthLookups.ok && !(isAnyBreadth(abv50Range) && isAnyBreadth(abv200Range)));
-  const inRange = (v: number | null, r: BreadthRange) => isAnyBreadth(r) || (v !== null && v >= r[0] && v <= r[1]);
 
   /** The positions the card buckets: closed, with the date it groups by. */
   const cardPool = $derived.by(() => {
@@ -274,7 +277,11 @@
   /** The card's positions once the range filters, or null while nothing does. */
   const inRangePositions = $derived(
     breadthActive
-      ? cardPool.filter((_, i) => inRange(poolBreadth[i][0], abv50Range) && inRange(poolBreadth[i][1], abv200Range))
+      ? cardPool.filter(
+          (_, i) =>
+            breadthMatches(poolBreadth[i][0], abv50Range, $overviewAbv50Not) &&
+            breadthMatches(poolBreadth[i][1], abv200Range, $overviewAbv200Not),
+        )
       : null,
   );
   const monthSeries = $derived(inRangePositions ? buildSeries(inRangePositions, $posGroupBy) : series);
@@ -282,8 +289,9 @@
   const monthRRStats = $derived(inRangePositions ? buildRRStats(inRangePositions, $posGroupBy) : rrStats);
   const monthStreaks = $derived(inRangePositions ? buildStreaks(inRangePositions, $posGroupBy) : streaks);
 
-  function setBreadth(ma: 50 | 200, r: BreadthRange) {
+  function setBreadth(ma: 50 | 200, r: BreadthRange, not: boolean) {
     (ma === 50 ? overviewAbv50 : overviewAbv200).set(breadthRange(r));
+    (ma === 50 ? overviewAbv50Not : overviewAbv200Not).set(not);
   }
 
   // Same reasoning as the main Overview page: hovering a month older than
@@ -332,12 +340,12 @@
     const breadth = breadthActive
       ? (
           [
-            ["abv50", abv50Range],
-            ["abv200", abv200Range],
+            ["abv50", abv50Range, $overviewAbv50Not],
+            ["abv200", abv200Range, $overviewAbv200Not],
           ] as const
         )
           .filter(([, r]) => !isAnyBreadth(r))
-          .map(([k, r]) => `&${k}=${r.join("-")}`)
+          .map(([k, r, not]) => `&${k}=${breadthParam(r, not)}`)
           .join("")
       : "";
     return `/positions?year=${y}&filter=closed&dateFrom=${dateFrom}&dateTo=${dateTo}&groupBy=${$posGroupBy}${breadth}`;
@@ -414,7 +422,14 @@
       >
         {#snippet controls()}
           {#if $breadthLookups.ok}
-            <BreadthFilterButton values={poolBreadth} abv50={abv50Range} abv200={abv200Range} onChange={setBreadth} />
+            <BreadthFilterButton
+              values={poolBreadth}
+              abv50={abv50Range}
+              abv200={abv200Range}
+              not50={$overviewAbv50Not}
+              not200={$overviewAbv200Not}
+              onChange={setBreadth}
+            />
           {/if}
         {/snippet}
         {#snippet banner({ flips })}
@@ -422,6 +437,8 @@
             <BreadthChips
               abv50={abv50Range}
               abv200={abv200Range}
+              not50={$overviewAbv50Not}
+              not200={$overviewAbv200Not}
               onChange={setBreadth}
               matched={inRangePositions.length}
               total={cardPool.length}

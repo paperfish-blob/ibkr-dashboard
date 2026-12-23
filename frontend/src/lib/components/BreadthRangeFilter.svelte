@@ -5,19 +5,21 @@
    * positions in view were entered, and quick picks. All three stay in
    * step -- drag a handle and the numbers follow, type a number (committed
    * on Enter or leaving the box) and the handle moves, pick a preset and
-   * both move.
+   * both move. "Not" turns it round: keep the readings outside the range.
    */
   import { GREEN, ORANGE, RED, breadthLevelColor } from "$lib/breadthZones";
-  import { breadthRange, isAnyBreadth, type BreadthRange } from "$lib/stores";
+  import { breadthMatches, breadthRange, isAnyBreadth, type BreadthRange } from "$lib/stores";
 
   interface Props {
     label: string;
     /** Each position's reading at entry (null: none), before this filter. */
     values: (number | null)[];
     range: BreadthRange;
-    onChange: (range: BreadthRange) => void;
+    /** Keep the readings outside the range instead. */
+    not?: boolean;
+    onChange: (range: BreadthRange, not: boolean) => void;
   }
-  let { label, values, range, onChange }: Props = $props();
+  let { label, values, range, not = false, onChange }: Props = $props();
 
   const PICKS: { label: string; range: BreadthRange }[] = [
     { label: "Any", range: [0, 100] },
@@ -37,7 +39,23 @@
 
   const [lo, hi] = $derived(breadthRange(range));
   const any = $derived(isAnyBreadth([lo, hi]));
-  const count = $derived(values.filter((v) => v !== null && v >= lo && v <= hi).length);
+  // Not means nothing while the range is Any, so it reads as off.
+  const inverted = $derived(not && !any);
+  const count = $derived(values.filter((v) => breadthMatches(v, [lo, hi], inverted)).length);
+
+  /** A new range keeps Not, unless it is Any, which has no outside. */
+  function emit(r: BreadthRange) {
+    onChange(r, isAnyBreadth(r) ? false : not);
+  }
+  /** Where the track is filled: the range, or both ends around it under Not. */
+  const fills = $derived(
+    inverted
+      ? [
+          { left: 0, width: lo },
+          { left: hi, width: 100 - hi },
+        ]
+      : [{ left: lo, width: hi - lo }],
+  );
 
   /** Positions entered in each 10-point band, coloured by the strips'
    *  levels while the range covers the band. */
@@ -48,7 +66,8 @@
     return counts.map((n, i) => ({
       left: i * 10,
       height: n ? Math.max(2, Math.round((n / top) * BAR_MAX_PX)) : 0,
-      on: i * 10 < hi && i * 10 + 10 > lo,
+      // Under Not, a band counts unless it lies wholly inside the range.
+      on: inverted ? !(i * 10 >= lo && i * 10 + 10 <= hi) : i * 10 < hi && i * 10 + 10 > lo,
       color: breadthLevelColor(i * 10 + 5),
       title: `${i * 10}–${i * 10 + 10}%: ${n} position${n === 1 ? "" : "s"}`,
     }));
@@ -65,21 +84,29 @@
       return;
     }
     const next = breadthRange(which === 0 ? [v, hi] : [lo, v]);
-    onChange(next);
+    emit(next);
     // The box may have held something the range clamped or reordered.
     e.currentTarget.value = fmt(next[which]);
   }
   function dragged(which: 0 | 1, e: Event & { currentTarget: HTMLInputElement }) {
     const v = Number(e.currentTarget.value);
     // The handles don't cross: each stops at the other.
-    onChange(which === 0 ? [Math.min(v, hi), hi] : [lo, Math.max(v, lo)]);
+    emit(which === 0 ? [Math.min(v, hi), hi] : [lo, Math.max(v, lo)]);
   }
 </script>
 
 <div class="measure">
   <div class="head">
-    <span class="label">{label} <span class="count">· {any ? `Any · ${values.length}` : count} position{(any ? values.length : count) === 1 ? "" : "s"}</span></span>
+    <span class="label">{label} <span class="count">· {any ? `Any · ${values.length}` : inverted ? `outside · ${count}` : count} position{(any ? values.length : count) === 1 ? "" : "s"}</span></span>
     <span class="ends">
+      <button
+        class="not"
+        class:on={inverted}
+        disabled={any}
+        aria-pressed={inverted}
+        title={any ? "Set a range first" : inverted ? "Keeping readings outside the range" : "Keep readings outside the range instead"}
+        onclick={() => onChange([lo, hi], !not)}
+      >Not</button>
       <input
         type="number"
         min="0"
@@ -118,7 +145,10 @@
       {#each ZONES as z (z.from)}
         <span class="zone" style:left="{z.from}%" style:width="{z.to - z.from}%" style:background={z.color}></span>
       {/each}
-      <span class="fill" style:left="{lo}%" style:width="{hi - lo}%"></span>
+      {#each fills as f (f.left)}
+        <span class="fill" style:left="{f.left}%" style:width="{f.width}%"></span>
+      {/each}
+      {#if inverted}<span class="gap" style:left="{lo}%" style:width="{hi - lo}%"></span>{/if}
     </div>
     <input type="range" min="0" max="100" step="0.5" value={lo} aria-label="{label} from" oninput={(e) => dragged(0, e)} />
     <input type="range" min="0" max="100" step="0.5" value={hi} aria-label="{label} to" oninput={(e) => dragged(1, e)} />
@@ -129,7 +159,7 @@
 
   <div class="picks">
     {#each PICKS as p (p.label)}
-      <button class="pick" class:active={lo === p.range[0] && hi === p.range[1]} onclick={() => onChange(p.range)}>
+      <button class="pick" class:active={lo === p.range[0] && hi === p.range[1]} onclick={() => emit(p.range)}>
         {p.label}
       </button>
     {/each}
@@ -160,6 +190,30 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+  }
+  .not {
+    margin-right: 3px;
+    padding: 4px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--dim-55);
+    font-family: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    cursor: pointer;
+  }
+  .not:hover:not(:disabled):not(.on) {
+    color: var(--text);
+  }
+  .not.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .not:disabled {
+    color: var(--dim-20);
+    cursor: default;
   }
   .ends input {
     width: 54px;
@@ -236,6 +290,13 @@
     bottom: 0;
     background: var(--accent);
     opacity: 0.85;
+  }
+  /* The range itself, left out under Not. */
+  .gap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: repeating-linear-gradient(45deg, var(--border-12) 0 3px, transparent 3px 6px);
   }
   .slider input {
     position: absolute;

@@ -35,8 +35,13 @@
     posStreakLossLines,
     posAbv50,
     posAbv200,
+    posAbv50Not,
+    posAbv200Not,
     ANY_BREADTH,
     breadthRange,
+    breadthMatches,
+    breadthParam,
+    parseBreadthParam,
     isAnyBreadth,
     type BreadthRange,
     type PosFilter,
@@ -129,10 +134,11 @@
     const assetCat = qs.get("assetCat");
     if (assetCat) posAssetCategories.set(assetCat.split(",").filter(Boolean));
 
-    // "20-40": ABV/50 (or ABV/200) at entry between 20% and 40%.
-    for (const [key, store] of [["abv50", posAbv50], ["abv200", posAbv200]] as const) {
-      const m = qs.get(key)?.match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/);
-      if (m) store.set(breadthRange([m[1], m[2]]));
+    // "20-40": ABV/50 (or ABV/200) at entry between 20% and 40%; "!20-40"
+    // outside it.
+    for (const ma of [50, 200] as const) {
+      const f = parseBreadthParam(qs.get(`abv${ma}`));
+      if (f) setPosBreadth(ma, f.range, f.not);
     }
   }
 
@@ -147,8 +153,13 @@
     posDateTo.set(null);
     posAssetCategories.set([]);
     posStreakIncludePartial.set(true);
-    posAbv50.set(ANY_BREADTH);
-    posAbv200.set(ANY_BREADTH);
+    setPosBreadth(50, ANY_BREADTH, false);
+    setPosBreadth(200, ANY_BREADTH, false);
+  }
+
+  function setPosBreadth(ma: 50 | 200, r: BreadthRange, not: boolean) {
+    (ma === 50 ? posAbv50 : posAbv200).set(r);
+    (ma === 50 ? posAbv50Not : posAbv200Not).set(not);
   }
 
   // Seed filters from the URL once, on load. The sync effect below never
@@ -212,8 +223,8 @@
     if ($posDateTo) parts.push(`dateTo=${$posDateTo}`);
     if ($posAssetCategories.length > 0) parts.push(`assetCat=${$posAssetCategories.join(",")}`);
     if (!$posStreakIncludePartial) parts.push("partials=0");
-    if (!isAnyBreadth(abv50Range)) parts.push(`abv50=${abv50Range.join("-")}`);
-    if (!isAnyBreadth(abv200Range)) parts.push(`abv200=${abv200Range.join("-")}`);
+    if (!isAnyBreadth(abv50Range)) parts.push(`abv50=${breadthParam(abv50Range, $posAbv50Not)}`);
+    if (!isAnyBreadth(abv200Range)) parts.push(`abv200=${breadthParam(abv200Range, $posAbv200Not)}`);
 
     const qs = parts.join("&");
     goto(qs ? `/positions?${qs}` : "/positions", {
@@ -283,7 +294,6 @@
   function breadthAtEntry(p: Position): [number | null, number | null] {
     return p.open_date ? [$breadthLookups.at50(p.open_date), $breadthLookups.at200(p.open_date)] : [null, null];
   }
-  const inRange = (v: number | null, r: BreadthRange) => isAnyBreadth(r) || (v !== null && v >= r[0] && v <= r[1]);
 
   /** Everything but the breadth filter -- what its bars and counts show. */
   const beforeBreadth = $derived.by(() => {
@@ -315,7 +325,11 @@
   const breadthValues = $derived($breadthLookups.ok ? beforeBreadth.map(breadthAtEntry) : []);
   const filtered = $derived(
     breadthActive
-      ? beforeBreadth.filter((_, i) => inRange(breadthValues[i][0], abv50Range) && inRange(breadthValues[i][1], abv200Range))
+      ? beforeBreadth.filter(
+          (_, i) =>
+            breadthMatches(breadthValues[i][0], abv50Range, $posAbv50Not) &&
+            breadthMatches(breadthValues[i][1], abv200Range, $posAbv200Not),
+        )
       : beforeBreadth,
   );
 
@@ -472,7 +486,9 @@
                 values: breadthValues,
                 abv50: abv50Range,
                 abv200: abv200Range,
-                onChange: (ma, r) => (ma === 50 ? posAbv50 : posAbv200).set(r),
+                not50: $posAbv50Not,
+                not200: $posAbv200Not,
+                onChange: setPosBreadth,
               }
             : undefined}
         />

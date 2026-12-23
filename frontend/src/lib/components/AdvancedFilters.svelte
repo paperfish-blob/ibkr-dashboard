@@ -9,7 +9,10 @@
     values: [number | null, number | null][];
     abv50: BreadthRange;
     abv200: BreadthRange;
-    onChange: (ma: 50 | 200, range: BreadthRange) => void;
+    /** Keep readings outside that measure's range instead. */
+    not50: boolean;
+    not200: boolean;
+    onChange: (ma: 50 | 200, range: BreadthRange, not: boolean) => void;
   }
 </script>
 
@@ -77,8 +80,8 @@
     onDateChange(null, null);
     onSideChange("all");
     onCategoriesChange([]);
-    breadth?.onChange(50, ANY_BREADTH);
-    breadth?.onChange(200, ANY_BREADTH);
+    breadth?.onChange(50, ANY_BREADTH, false);
+    breadth?.onChange(200, ANY_BREADTH, false);
   }
   const values50 = $derived(breadth?.values.map((v) => v[0]) ?? []);
   const values200 = $derived(breadth?.values.map((v) => v[1]) ?? []);
@@ -195,8 +198,20 @@
             Breadth at entry <span class="sec-hint">close before the buy</span>
           </div>
           <div class="measures">
-            <BreadthRangeFilter label="ABV/50" values={values50} range={breadth.abv50} onChange={(r) => breadth.onChange(50, r)} />
-            <BreadthRangeFilter label="ABV/200" values={values200} range={breadth.abv200} onChange={(r) => breadth.onChange(200, r)} />
+            <BreadthRangeFilter
+              label="ABV/50"
+              values={values50}
+              range={breadth.abv50}
+              not={breadth.not50}
+              onChange={(r, not) => breadth.onChange(50, r, not)}
+            />
+            <BreadthRangeFilter
+              label="ABV/200"
+              values={values200}
+              range={breadth.abv200}
+              not={breadth.not200}
+              onChange={(r, not) => breadth.onChange(200, r, not)}
+            />
           </div>
         </div>
       {/if}
@@ -254,7 +269,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    width: 332px;
+    width: 360px;
     background: var(--surface);
     border: 1px solid var(--border-08);
     border-radius: var(--radius-md);

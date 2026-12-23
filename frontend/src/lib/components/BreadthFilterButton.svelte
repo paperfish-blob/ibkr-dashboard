@@ -7,9 +7,9 @@
    */
   import type { BreadthFilterProps } from "./AdvancedFilters.svelte";
   import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
-  import { ANY_BREADTH, isAnyBreadth } from "$lib/stores";
+  import { ANY_BREADTH, breadthMatches, isAnyBreadth } from "$lib/stores";
 
-  let { values, abv50, abv200, onChange }: BreadthFilterProps = $props();
+  let { values, abv50, abv200, not50, not200, onChange }: BreadthFilterProps = $props();
 
   let open = $state(false);
   let container: HTMLDivElement | undefined = $state();
@@ -17,12 +17,13 @@
   const values50 = $derived(values.map((v) => v[0]));
   const values200 = $derived(values.map((v) => v[1]));
   const activeCount = $derived((isAnyBreadth(abv50) ? 0 : 1) + (isAnyBreadth(abv200) ? 0 : 1));
-  const inRange = (v: number | null, r: [number, number]) => isAnyBreadth(r) || (v !== null && v >= r[0] && v <= r[1]);
-  const matched = $derived(values.filter(([a, b]) => inRange(a, abv50) && inRange(b, abv200)).length);
+  const matched = $derived(
+    values.filter(([a, b]) => breadthMatches(a, abv50, not50) && breadthMatches(b, abv200, not200)).length,
+  );
 
   function clear() {
-    onChange(50, ANY_BREADTH);
-    onChange(200, ANY_BREADTH);
+    onChange(50, ANY_BREADTH, false);
+    onChange(200, ANY_BREADTH, false);
   }
 
   $effect(() => {
@@ -61,8 +62,14 @@
     <div class="panel">
       <div class="label">Breadth at entry <span class="hint">close before the buy</span></div>
       <div class="measures">
-        <BreadthRangeFilter label="ABV/50" values={values50} range={abv50} onChange={(r) => onChange(50, r)} />
-        <BreadthRangeFilter label="ABV/200" values={values200} range={abv200} onChange={(r) => onChange(200, r)} />
+        <BreadthRangeFilter label="ABV/50" values={values50} range={abv50} not={not50} onChange={(r, not) => onChange(50, r, not)} />
+        <BreadthRangeFilter
+          label="ABV/200"
+          values={values200}
+          range={abv200}
+          not={not200}
+          onChange={(r, not) => onChange(200, r, not)}
+        />
       </div>
       <div class="foot">
         <button class="clear" onclick={clear} disabled={activeCount === 0}>Clear</button>
@@ -113,7 +120,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    width: 332px;
+    width: 360px;
     background: var(--surface);
     border: 1px solid var(--border-08);
     border-radius: var(--radius-md);
