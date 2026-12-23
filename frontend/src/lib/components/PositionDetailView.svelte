@@ -5,8 +5,9 @@
    * with the Positions page's side panel so both always show the same thing.
    *
    * `layout="page"` is the detail page's two columns (stats + transactions
-   * beside the charts); `layout="panel"` stacks stats, charts, then
-   * transactions for the narrower side panel.
+   * beside the charts, QQQ above the daily chart); `layout="panel"` stacks
+   * stats, charts (the daily chart first, QQQ under it), then transactions
+   * for the narrower side panel.
    */
   import SkeletonCard from "./SkeletonCard.svelte";
   import SymbolChart from "./SymbolChart.svelte";
@@ -419,6 +420,9 @@
     ];
   });
   const headlineReturn = $derived(periodReturns.find((p) => p.key === "3M") ?? periodReturns[0]);
+
+  /** The QQQ chart only shows alongside a symbol chart that loaded. */
+  const showIndex = $derived(!!marketData?.ok && qqqBars.length > 0);
 </script>
 
 {#snippet stats()}
@@ -499,8 +503,7 @@
   </div>
 {/snippet}
 
-{#snippet charts()}
-  {#if marketData?.ok && qqqBars.length}
+{#snippet indexChart()}
     <div class="idx-toolbar">
       <div class="idx-id">
         <span class="idx-ticker">QQQ</span>
@@ -526,9 +529,9 @@
       onVisibleRangeChange={reportRange}
       syncVisibleRange={syncedRange}
     />
-    <div class="divider"></div>
-  {/if}
+{/snippet}
 
+{#snippet dailyChart()}
   <div class="chart-toolbar">
     <div>
       <span class="chart-title">1D</span>
@@ -569,6 +572,24 @@
           "This dashboard only fetches trade fills and P&L (Flex statements and IB Gateway) -- charting needs a separate market-data source, which isn't reachable right now."}
       </div>
     </div>
+  {/if}
+{/snippet}
+
+<!-- The page leads with QQQ for context above the position's own chart;
+     the panel leads with the position's own daily chart, QQQ under it. -->
+{#snippet charts()}
+  {#if layout === "panel"}
+    {@render dailyChart()}
+    {#if showIndex}
+      <div class="divider"></div>
+      {@render indexChart()}
+    {/if}
+  {:else}
+    {#if showIndex}
+      {@render indexChart()}
+      <div class="divider"></div>
+    {/if}
+    {@render dailyChart()}
   {/if}
 {/snippet}
 
