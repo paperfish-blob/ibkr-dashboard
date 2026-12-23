@@ -503,13 +503,15 @@
 
   let oldestFirst = $state(true);
   const displayRows = $derived(oldestFirst ? chronoRows : [...chronoRows].reverse());
-  /** The table's rows split into trading days, each with its own P&L. */
+  /** The table's rows split into trading days, each with its own P&L and
+   *  an "Opened"/"Added" tag for a day with entries -- the tag shows
+   *  alongside the P&L on a day that both opened and sold. */
   const dayGroups = $derived.by(() => {
-    const groups: { date: string; rows: PanelRow[]; pnl: number; hasExit: boolean; hasFirstEntry: boolean }[] = [];
+    const groups: { date: string; rows: PanelRow[]; pnl: number; hasExit: boolean; tag: string | null }[] = [];
     for (const r of displayRows) {
       let g = groups[groups.length - 1];
       if (!g || g.date !== r.leg.trade_date) {
-        g = { date: r.leg.trade_date, rows: [], pnl: 0, hasExit: false, hasFirstEntry: false };
+        g = { date: r.leg.trade_date, rows: [], pnl: 0, hasExit: false, tag: null };
         groups.push(g);
       }
       g.rows.push(r);
@@ -517,7 +519,9 @@
         g.pnl += r.pnl;
         g.hasExit = true;
       } else if (r.n === 1) {
-        g.hasFirstEntry = true;
+        g.tag = "Opened";
+      } else if (!g.tag) {
+        g.tag = "Added";
       }
     }
     return groups;
@@ -595,7 +599,7 @@
     const blocks: { key: string; row: PanelRow | null; pct: number; text: string; title: string; tone: string }[] =
       exitRows.map((r) => {
         const pct = (r.qty / total) * 100;
-        const full = `${r.tag} · ${fmtQty(r.qty)} sh${r.price !== null ? ` @ ${px(r.price, 4)}` : ""} · ${money(r.pnl)}`;
+        const full = `${r.tag} · ${fmtQty(r.qty)} shares${r.price !== null ? ` @ ${px(r.price, 4)}` : ""} · ${money(r.pnl)}`;
         return { key: r.tag, row: r, pct, text: pct >= 30 ? full : pct >= 7 ? r.tag : "", title: full, tone: toneOf(r.pnl) };
       });
     const open = peakQty !== null ? peakQty - summary.exitQty : 0;
@@ -916,8 +920,8 @@
         <span class="g-lbl">How the {peakQty !== null ? `${fmtQty(peakQty)} ` : ""}shares were {exitWord.toLowerCase()}</span>
         {#if winners.qty || losers.qty}
           <div class="wl">
-            {#if winners.qty}<span class="pos">{money(winners.pnl)} on {fmtQty(winners.qty)} sh{peakQty ? ` (${Math.round((winners.qty / peakQty) * 100)}%)` : ""}</span>{/if}
-            {#if losers.qty}<span class="neg">{money(losers.pnl)} on {fmtQty(losers.qty)} sh{peakQty ? ` (${Math.round((losers.qty / peakQty) * 100)}%)` : ""}</span>{/if}
+            {#if winners.qty}<span class="pos">{money(winners.pnl)} on {fmtQty(winners.qty)} shares{peakQty ? ` (${Math.round((winners.qty / peakQty) * 100)}%)` : ""}</span>{/if}
+            {#if losers.qty}<span class="neg">{money(losers.pnl)} on {fmtQty(losers.qty)} shares{peakQty ? ` (${Math.round((losers.qty / peakQty) * 100)}%)` : ""}</span>{/if}
           </div>
         {/if}
         <div class="blocks-wrap">
@@ -952,7 +956,7 @@
                 <span class="tip-chip {toneOf(t.pnl)}">{t.tag}</span>
                 {sideLabel(t.leg.buy_sell)} · {dayTitle(t.leg.trade_date)}{t.leg.trade_time ? `, ${t.leg.trade_time}` : ""}
               </div>
-              <div class="tip-main">{fmtQty(t.qty)} sh @ {t.price !== null ? px(t.price, 4) : EM_DASH}</div>
+              <div class="tip-main">{fmtQty(t.qty)} shares @ {t.price !== null ? px(t.price, 4) : EM_DASH}</div>
               <div class="tip-pnl">
                 <b class={toneOf(t.pnl)}>{money(t.pnl)}</b>{t.vsEntry !== null ? ` · ${fmtPct(t.vsEntry)} vs entry` : ""}
               </div>
@@ -1053,11 +1057,12 @@
     </div>
     {#each dayGroups as g (g.date)}
       <div class="tt-day" role="row">
-        <span>{dayTitle(g.date)}</span>
+        <span class="day-title">
+          {dayTitle(g.date)}
+          {#if g.tag}<span class="day-tag">{g.tag}</span>{/if}
+        </span>
         {#if g.hasExit}
-          <span class={toneOf(g.pnl)}>{money(g.pnl)} on the day</span>
-        {:else}
-          <span class="opened">{g.hasFirstEntry ? "Opened" : "Added"}</span>
+          <span class="day-pill {toneOf(g.pnl)}" title="P&L on {dayTitle(g.date)}">{money(g.pnl)}</span>
         {/if}
       </div>
       {#each g.rows as r (r.tag)}
@@ -1790,16 +1795,43 @@
   }
   .tt-day {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 5px 12px;
+    min-height: 26px;
+    box-sizing: border-box;
+    padding: 3px 12px;
     background: var(--surface-02);
     border-bottom: 1px solid var(--border-05);
     font-size: var(--text-2xs);
     font-weight: var(--weight-bold);
   }
-  .tt-day .opened {
+  .day-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .day-tag {
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
     color: var(--accent);
+    background: var(--accent-bg);
+  }
+  /* The day's P&L as a tinted pill. */
+  .day-pill {
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    font-variant-numeric: tabular-nums;
+    background: var(--surface-06);
+  }
+  .tt .day-pill.pos {
+    background: var(--up-bg);
+  }
+  .tt .day-pill.neg {
+    background: var(--dn-bg);
   }
   .tt-row.tx-row {
     cursor: pointer;
