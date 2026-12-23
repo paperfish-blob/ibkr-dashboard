@@ -5,9 +5,10 @@
    * with the Positions page's side panel so both always show the same thing.
    *
    * `layout="page"` is the detail page's two columns (stats + transactions
-   * beside the charts, QQQ above the daily chart); `layout="panel"` stacks
-   * stats, charts (the daily chart first, QQQ under it), then transactions
-   * for the narrower side panel.
+   * beside the charts, QQQ above the daily chart). `layout="panel"` is the
+   * side panel's own two columns: an at-a-glance card and a transactions
+   * table on the left, the daily chart and QQQ stacked on the right, zoomed
+   * to the trade with the held days shaded. Below 1100px it stacks.
    */
   import SkeletonCard from "./SkeletonCard.svelte";
   import SymbolChart from "./SymbolChart.svelte";
@@ -22,7 +23,9 @@
     sideLabel,
     toneOf,
     EM_DASH,
+    fmtDay,
   } from "$lib/format";
+  import { exitSummary, fmtPct, priceMovePct, sessionTag } from "$lib/positionStats";
   import {
     api,
     positionDetailParams,
@@ -103,8 +106,18 @@
   // defaultPrevented to leave the keys alone while a transaction row here
   // has them.
   function handleTxKeydown(e: KeyboardEvent) {
-    if (!selectedTx || e.defaultPrevented) return;
+    if (e.defaultPrevented) return;
     if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+    // The side panel keeps Up/Down for stepping between positions, so its
+    // orders step with Left/Right instead -- through the table's own
+    // on-screen order, starting from the first row when none is selected.
+    if (layout === "panel") {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      stepPanelTx(e.key === "ArrowRight" ? 1 : -1);
+      return;
+    }
+    if (!selectedTx) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       stepSelectedTx(1);
@@ -118,7 +131,7 @@
   // this bubbles up to window, so this only fires for clicks that started
   // outside every row.
   function handleOutsideClick(e: MouseEvent) {
-    if (selectedTx && !(e.target as HTMLElement).closest(".tx-row")) {
+    if (selectedTx && !(e.target as HTMLElement).closest(".tx-row, .tx-pick")) {
       selectedTx = null;
     }
   }
@@ -217,6 +230,11 @@
   // under that.
   const FOCUS_PADDING_DAYS = 20;
   const MIN_FOCUS_DAYS = 120;
+  // The panel's charts open on the trade itself -- about six weeks for a
+  // trade held a day or two -- rather than the page's four-month floor;
+  // pan or zoom out for more history.
+  const PANEL_MIN_FOCUS_DAYS = 42;
+  const minFocusDays = $derived(layout === "panel" ? PANEL_MIN_FOCUS_DAYS : MIN_FOCUS_DAYS);
   const DAY_MS = 86_400_000;
   const focusRangeKey = $derived.by(() => {
     const dates = [...position.entry_legs, ...position.exit_legs].map((l) => l.trade_date);
@@ -229,7 +247,7 @@
     let fromMs = openMs - FOCUS_PADDING_DAYS * DAY_MS;
     let toMs = closeMs + FOCUS_PADDING_DAYS * DAY_MS;
 
-    const minSpanMs = MIN_FOCUS_DAYS * DAY_MS;
+    const minSpanMs = minFocusDays * DAY_MS;
     if (toMs - fromMs < minSpanMs) {
       const midMs = (openMs + closeMs) / 2;
       fromMs = midMs - minSpanMs / 2;
@@ -376,15 +394,17 @@
   // QQQ's own change across the same focusRange the daily chart opens on --
   // not a fixed 1Y/YTD tile, so it reads as "how did the index do while
   // this trade was open" rather than an unrelated headline figure.
-  const qqqWindowChange = $derived.by(() => {
-    if (!focusRange || qqqBars.length < 2) return null;
-    const inWindow = qqqBars.filter((b) => b.time >= focusRange.from && b.time <= focusRange.to);
+  function windowChange(bars: OHLCVBar[]): number | null {
+    if (!focusRange || bars.length < 2) return null;
+    const inWindow = bars.filter((b) => b.time >= focusRange.from && b.time <= focusRange.to);
     if (inWindow.length < 2) return null;
     const first = inWindow[0].close;
     const last = inWindow[inWindow.length - 1].close;
     if (first === 0) return null;
     return ((last - first) / first) * 100;
-  });
+  }
+  const qqqWindowChange = $derived(windowChange(qqqBars));
+  const symbolWindowChange = $derived(windowChange(marketData?.ok ? marketData.bars : []));
 
   /** Trading-day lookback, not calendar days -- 21/63/126/252 approximate a
    *  month/quarter/half-year/year of sessions. Close enough for a summary
@@ -423,6 +443,211 @@
 
   /** The QQQ chart only shows alongside a symbol chart that loaded. */
   const showIndex = $derived(!!marketData?.ok && qqqBars.length > 0);
+
+  // ── Side panel only ──────────────────────────────────────────────────
+
+  const isShort = $derived(position.direction === "short");
+  const entryPx = $derived(position.entry_price !== null ? num(position.entry_price) : null);
+  const summary = $derived(exitSummary(position));
+  /** Shares the position was built to -- unknown for a carry-in, whose
+   *  entries happened before the fetched range. */
+  const peakQty = $derived(
+    position.is_carry_in ? null : position.entry_legs.reduce((a, l) => a + Math.abs(num(l.quantity)), 0) || null,
+  );
+
+  interface PanelRow extends TxRow {
+    tag: string;
+    qty: number;
+    price: number | null;
+    pnl: number;
+    /** Shares still held once this order filled; null for a carry-in. */
+    held: number | null;
+    session: string | null;
+    vsEntry: number | null;
+  }
+  /** Every order, oldest first, with the running shares held. */
+  const chronoRows = $derived.by((): PanelRow[] => {
+    let held = 0;
+    return [...txRows].reverse().map((r) => {
+      const qty = Math.abs(num(r.leg.quantity));
+      held += r.kind === "entry" ? qty : -qty;
+      const price = r.leg.price !== null ? num(r.leg.price) : null;
+      return {
+        ...r,
+        tag: `${r.kind === "entry" ? "E" : "X"}${r.n}`,
+        qty,
+        price,
+        pnl: num(r.leg.realized_pnl),
+        held: peakQty === null ? null : Math.max(0, held),
+        session: sessionTag(r.leg.trade_time),
+        vsEntry: r.kind === "exit" ? priceMovePct(entryPx, price, position.direction) : null,
+      };
+    });
+  });
+
+  let oldestFirst = $state(true);
+  const displayRows = $derived(oldestFirst ? chronoRows : [...chronoRows].reverse());
+  /** The table's rows split into trading days, each with its own P&L. */
+  const dayGroups = $derived.by(() => {
+    const groups: { date: string; rows: PanelRow[]; pnl: number; hasExit: boolean; hasFirstEntry: boolean }[] = [];
+    for (const r of displayRows) {
+      let g = groups[groups.length - 1];
+      if (!g || g.date !== r.leg.trade_date) {
+        g = { date: r.leg.trade_date, rows: [], pnl: 0, hasExit: false, hasFirstEntry: false };
+        groups.push(g);
+      }
+      g.rows.push(r);
+      if (r.kind === "exit") {
+        g.pnl += r.pnl;
+        g.hasExit = true;
+      } else if (r.n === 1) {
+        g.hasFirstEntry = true;
+      }
+    }
+    return groups;
+  });
+  function dayTitle(iso: string): string {
+    return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  }
+
+  function isSelected(r: TxRow) {
+    return selectedTx?.kind === r.kind && selectedTx?.n === r.n;
+  }
+  function stepPanelTx(delta: 1 | -1) {
+    const rows = displayRows;
+    if (!rows.length) return;
+    const i = selectedTx ? rows.findIndex((r) => isSelected(r)) : -1;
+    const next = i < 0 ? rows[delta > 0 ? 0 : rows.length - 1] : rows[i + delta];
+    if (!next) return;
+    selectedTx = { kind: next.kind, n: next.n };
+    document.getElementById(txRowId(next.kind, next.n))?.scrollIntoView({ block: "nearest" });
+  }
+
+  const money = (v: number) => fmtMoney(v, position.currency);
+  const px = (v: number, frac = 2) => fmtPriceLike(v, position.currency, frac);
+
+  const exitRows = $derived(chronoRows.filter((r) => r.kind === "exit"));
+  const winners = $derived.by(() => {
+    const w = exitRows.filter((r) => r.pnl > 0);
+    return { qty: w.reduce((a, r) => a + r.qty, 0), pnl: w.reduce((a, r) => a + r.pnl, 0) };
+  });
+  const losers = $derived.by(() => {
+    const l = exitRows.filter((r) => r.pnl < 0);
+    return { qty: l.reduce((a, r) => a + r.qty, 0), pnl: l.reduce((a, r) => a + r.pnl, 0) };
+  });
+  const bestWorst = $derived.by(() => {
+    const priced = exitRows.filter((r) => r.price !== null);
+    if (priced.length < 2) return null;
+    const best = priced.reduce((a, r) => (r.pnl > a.pnl ? r : a));
+    const worst = priced.reduce((a, r) => (r.pnl < a.pnl ? r : a));
+    return best === worst ? null : { best, worst };
+  });
+
+  /** One block per exit, sized by its share of the position, plus what's
+   *  still open. */
+  const sellBlocks = $derived.by(() => {
+    const total = peakQty ?? summary.exitQty;
+    if (!total) return [];
+    const blocks: { key: string; row: PanelRow | null; pct: number; text: string; title: string; tone: string }[] =
+      exitRows.map((r) => {
+        const pct = (r.qty / total) * 100;
+        const full = `${r.tag} · ${fmtQty(r.qty)} sh${r.price !== null ? ` @ ${px(r.price, 4)}` : ""} · ${money(r.pnl)}`;
+        return { key: r.tag, row: r, pct, text: pct >= 30 ? full : pct >= 7 ? r.tag : "", title: full, tone: toneOf(r.pnl) };
+      });
+    const open = peakQty !== null ? peakQty - summary.exitQty : 0;
+    if (open > 0) {
+      const pct = (open / total) * 100;
+      const t = `${fmtQty(open)} still open`;
+      blocks.push({ key: "open", row: null, pct, text: pct >= 12 ? t : "", title: t, tone: "open" });
+    }
+    return blocks;
+  });
+
+  // Where each fill landed within the stock's own range over the days the
+  // position was held. Fill prices are put on the bars' split-adjusted
+  // scale first, same as selectedMarker.
+  const heldFrom = $derived(position.open_date ?? chronoRows[0]?.leg.trade_date ?? null);
+  const heldTo = $derived(
+    position.is_open ? new Date().toISOString().slice(0, 10) : (position.exit_date ?? heldFrom),
+  );
+  const priceStrip = $derived.by(() => {
+    if (!marketData?.ok || !heldFrom || !heldTo) return null;
+    const bars = marketData.bars.filter((b) => b.time >= heldFrom && b.time <= heldTo);
+    if (!bars.length) return null;
+    const lo = Math.min(...bars.map((b) => b.low));
+    const hi = Math.max(...bars.map((b) => b.high));
+    if (!(hi > lo)) return null;
+    const at = (p: number) => Math.min(100, Math.max(0, ((p - lo) / (hi - lo)) * 100));
+    const adj = (p: number, date: string) => splitAdjustedPrice(p, date, splits);
+    const entryAdj = entryPx !== null && heldFrom ? adj(entryPx, heldFrom) : null;
+    const labelAll = chronoRows.length <= 8;
+    const marks = chronoRows
+      .filter((r) => r.price !== null)
+      .map((r) => ({ row: r, left: at(adj(r.price!, r.leg.trade_date)), showLabel: labelAll }));
+    const adjExits = exitRows.filter((r) => r.price !== null);
+    const adjQty = adjExits.reduce((a, r) => a + r.qty, 0);
+    const avgAdj = adjQty ? adjExits.reduce((a, r) => a + r.qty * adj(r.price!, r.leg.trade_date), 0) / adjQty : null;
+    return {
+      lo,
+      hi,
+      loPct: priceMovePct(entryAdj, lo, position.direction),
+      hiPct: priceMovePct(entryAdj, hi, position.direction),
+      entryLeft: entryAdj !== null ? at(entryAdj) : null,
+      avgLeft: avgAdj !== null ? at(avgAdj) : null,
+      avgText: summary.avgExit !== null ? px(summary.avgExit) : "",
+      marks,
+      span: heldFrom === heldTo ? fmtDay(heldFrom) : `${fmtDay(heldFrom)} – ${fmtDay(heldTo)}`,
+    };
+  });
+
+  // Chart extras for the panel: the held days shaded on both charts, the
+  // entry price as a line, and one marker per day and side (X1–3) instead
+  // of a stack of labels on a single candle. Built from primitives so a
+  // poll that changes nothing hands the charts the same objects.
+  const heldRange = $derived(heldFrom && heldTo ? { from: heldFrom, to: heldTo } : null);
+  const entryRefPrice = $derived(entryPx !== null && heldFrom ? splitAdjustedPrice(entryPx, heldFrom, splits) : null);
+  const entryLine = $derived(
+    entryRefPrice === null ? null : { price: entryRefPrice, label: "Entry", color: "#5b6cff" },
+  );
+  const panelMarkersKey = $derived.by(() => {
+    const groups: { time: string; kind: string; tags: string[]; isSell: boolean }[] = [];
+    for (const r of chronoRows) {
+      const g = groups.find((x) => x.time === r.leg.trade_date && x.kind === r.kind);
+      if (g) g.tags.push(r.tag);
+      else groups.push({ time: r.leg.trade_date, kind: r.kind, tags: [r.tag], isSell: sideClass(r.leg.buy_sell) === "sell" });
+    }
+    return JSON.stringify(
+      groups.map((g) => ({
+        time: g.time,
+        label: g.tags.length === 1 ? g.tags[0] : `${g.tags[0]}–${g.tags[g.tags.length - 1].slice(1)}`,
+        color: g.isSell ? "#ef4444" : "#5b6cff",
+        shape: g.isSell ? "arrowDown" : "arrowUp",
+        position: g.isSell ? "aboveBar" : "belowBar",
+      })),
+    );
+  });
+  const panelMarkers = $derived(JSON.parse(panelMarkersKey) as typeof tradeMarkers);
+  /** The panel opens close in on the trade already, so a selected row only
+   *  zooms the chart when the trade spans more than a few months. */
+  const panelFocusDate = $derived.by(() => {
+    if (!focusRange || !selectedTradeDate) return null;
+    const span = (new Date(focusRange.to).getTime() - new Date(focusRange.from).getTime()) / DAY_MS;
+    return span > MIN_FOCUS_DAYS ? selectedTradeDate : null;
+  });
+
+  /** A symbol's move from the close before the position opened to the
+   *  close on the day it closed (or today) -- for "while you held". */
+  function heldChange(bars: OHLCVBar[]): number | null {
+    if (!heldFrom || !heldTo || bars.length < 2) return null;
+    const i0 = bars.findIndex((b) => b.time >= heldFrom);
+    if (i0 < 0) return null;
+    const base = i0 > 0 ? bars[i0 - 1].close : bars[i0].open;
+    const end = [...bars].reverse().find((b) => b.time <= heldTo);
+    if (!end || !base) return null;
+    return ((end.close - base) / base) * 100;
+  }
+  const qqqHeldChange = $derived(heldChange(qqqBars));
+  const symbolHeldChange = $derived(heldChange(marketData?.ok ? marketData.bars : []));
 </script>
 
 {#snippet stats()}
@@ -503,11 +728,17 @@
   </div>
 {/snippet}
 
-{#snippet indexChart()}
+{#snippet indexChart(panel: boolean)}
     <div class="idx-toolbar">
       <div class="idx-id">
         <span class="idx-ticker">QQQ</span>
         <span class="idx-name">Nasdaq 100</span>
+        {#if panel && qqqHeldChange !== null}
+          <span class="held-chg">
+            · while held: QQQ <b class={toneOf(qqqHeldChange)}>{fmtPct(qqqHeldChange)}</b>{#if symbolHeldChange !== null},
+              {position.symbol} <b class={toneOf(symbolHeldChange)}>{fmtPct(symbolHeldChange)}</b>{/if}
+          </span>
+        {/if}
       </div>
       <div class="idx-chg-wrap">
         <div class="idx-chg {qqqWindowChange !== null ? toneOf(qqqWindowChange) : ''}">
@@ -518,11 +749,14 @@
     </div>
     <SymbolChart
       history={qqqBars}
-      height={130}
+      height={panel ? 200 : 130}
       regimeBands
       apsPane={false}
       extendedAlerts={false}
-      showTimeAxis={false}
+      showTimeAxis={panel}
+      bandRange={panel ? heldRange : null}
+      bandLabel={null}
+      bandOnTop
       {focusRange}
       onCrosshairMove={reportCrosshair}
       syncCrosshairTime={syncedCrosshair}
@@ -531,13 +765,22 @@
     />
 {/snippet}
 
-{#snippet dailyChart()}
+{#snippet dailyChart(panel: boolean)}
   <div class="chart-toolbar">
     <div>
-      <span class="chart-title">1D</span>
+      <span class="chart-title">{panel ? `${position.symbol} · 1D` : "1D"}</span>
       <span class="chart-sub">Daily Chart</span>
     </div>
-    {#if marketData?.ok}
+    {#if panel && marketData?.ok}
+      <!-- The panel opens on the trade's own window, so its headline is the
+           move across that window, like QQQ's beside it. -->
+      <div class="chart-headline">
+        <div class="chart-headline-val {toneOf(symbolWindowChange ?? 0)}">
+          {symbolWindowChange !== null ? fmtPct(symbolWindowChange, 1) : EM_DASH}
+        </div>
+        <div class="chart-headline-sub">over this window</div>
+      </div>
+    {:else if marketData?.ok}
       <div class="chart-headline">
         <div class="chart-headline-val {toneOf(headlineReturn.value ?? 0)}">
           {headlineReturn.value !== null
@@ -550,15 +793,19 @@
   </div>
 
   {#if marketDataLoading}
-    <SkeletonCard height={280} rows={0} />
+    <SkeletonCard height={panel ? 340 : 280} rows={0} />
   {:else if marketData?.ok}
     <SymbolChart
       history={marketData.bars}
-      height={280}
-      {tradeMarkers}
+      height={panel ? 340 : 280}
+      tradeMarkers={panel ? panelMarkers : tradeMarkers}
       {focusRange}
       {selectedMarker}
-      focusDate={selectedTradeDate}
+      focusDate={panel ? panelFocusDate : selectedTradeDate}
+      bandRange={panel ? heldRange : null}
+      bandLabel="Held"
+      bandOnTop
+      referenceLine={panel ? entryLine : null}
       onCrosshairMove={reportCrosshair}
       syncCrosshairTime={syncedCrosshair}
       onVisibleRangeChange={reportRange}
@@ -575,22 +822,210 @@
   {/if}
 {/snippet}
 
-<!-- The page leads with QQQ for context above the position's own chart;
-     the panel leads with the position's own daily chart, QQQ under it. -->
+<!-- The page leads with QQQ for context above the position's own chart. -->
 {#snippet charts()}
-  {#if layout === "panel"}
-    {@render dailyChart()}
-    {#if showIndex}
-      <div class="divider"></div>
-      {@render indexChart()}
-    {/if}
-  {:else}
-    {#if showIndex}
-      {@render indexChart()}
-      <div class="divider"></div>
-    {/if}
-    {@render dailyChart()}
+  {#if showIndex}
+    {@render indexChart(false)}
+    <div class="divider"></div>
   {/if}
+  {@render dailyChart(false)}
+{/snippet}
+
+{#snippet glance()}
+  {@const entryWord = isShort ? "Shorted" : "Bought"}
+  {@const exitWord = isShort ? "Covered" : "Sold"}
+  <div class="glance">
+    <div class="flow">
+      <div class="flow-cell">
+        <span class="g-lbl">{entryWord}</span>
+        <span class="flow-val">
+          {#if peakQty !== null && entryPx !== null}{fmtQty(peakQty)} @ {px(entryPx)}{:else}{EM_DASH}{/if}
+        </span>
+        <span class="flow-sub">
+          {#if peakQty !== null && entryPx !== null}{px(peakQty * entryPx)}{:else}Before the fetched range{/if}
+        </span>
+      </div>
+      <span class="flow-arrow" aria-hidden="true">→</span>
+      <div class="flow-cell">
+        <span class="g-lbl">{exitWord}</span>
+        <span class="flow-val">{summary.avgExit !== null ? `avg ${px(summary.avgExit)}` : EM_DASH}</span>
+        <span class="flow-sub">
+          {summary.exitQty
+            ? `${px(summary.proceeds)}${position.is_open && peakQty ? ` · ${fmtQty(summary.exitQty)} of ${fmtQty(peakQty)}` : ""}`
+            : "Nothing yet"}
+        </span>
+      </div>
+      <span class="flow-arrow" aria-hidden="true">→</span>
+      <div class="flow-cell">
+        <span class="g-lbl">Result</span>
+        <span class="flow-val {summary.returnPct !== null ? toneOf(summary.returnPct) : ''}">
+          {summary.returnPct !== null ? fmtPct(summary.returnPct) : EM_DASH}
+        </span>
+        <span class="flow-sub">
+          Comm. {num(position.commission) !== 0 ? px(Math.abs(num(position.commission))) : EM_DASH}
+        </span>
+      </div>
+    </div>
+
+    {#if sellBlocks.length}
+      <div class="g-sec">
+        <span class="g-lbl">How the {peakQty !== null ? `${fmtQty(peakQty)} ` : ""}shares were {exitWord.toLowerCase()}</span>
+        {#if winners.qty || losers.qty}
+          <div class="wl">
+            {#if winners.qty}<span class="pos">{money(winners.pnl)} on {fmtQty(winners.qty)} sh{peakQty ? ` (${Math.round((winners.qty / peakQty) * 100)}%)` : ""}</span>{/if}
+            {#if losers.qty}<span class="neg">{money(losers.pnl)} on {fmtQty(losers.qty)} sh{peakQty ? ` (${Math.round((losers.qty / peakQty) * 100)}%)` : ""}</span>{/if}
+          </div>
+        {/if}
+        <div class="blocks">
+          {#each sellBlocks as b (b.key)}
+            {#if b.row}
+              {@const row = b.row}
+              <button
+                type="button"
+                class="block tx-pick {b.tone}"
+                class:dim={selectedTx !== null && !isSelected(row)}
+                class:on={isSelected(row)}
+                style="flex: {b.pct} 1 0px"
+                title={b.title}
+                aria-label={b.title}
+                aria-pressed={isSelected(row)}
+                onclick={() => toggleSelectedTx(row.kind, row.n)}>{#if b.text}<span>{b.text}</span>{/if}</button
+              >
+            {:else}
+              <span class="block open" style="flex: {b.pct} 1 0px" title={b.title}>{#if b.text}<span>{b.text}</span>{/if}</span>
+            {/if}
+          {/each}
+        </div>
+        {#if bestWorst}
+          <p class="g-note">
+            Best exit {bestWorst.best.tag} at {px(bestWorst.best.price!, 4)}{bestWorst.best.vsEntry !== null
+              ? ` (${fmtPct(bestWorst.best.vsEntry)} vs entry)`
+              : ""}, worst {bestWorst.worst.tag} at {px(bestWorst.worst.price!, 4)}{bestWorst.worst.vsEntry !== null
+              ? ` (${fmtPct(bestWorst.worst.vsEntry)})`
+              : ""}.
+          </p>
+        {/if}
+      </div>
+    {/if}
+
+    {#if priceStrip}
+      <div class="g-sec">
+        <span class="g-lbl">Your prices within the {priceStrip.span} range</span>
+        <div class="strip">
+          <div
+            class="strip-track"
+            style={priceStrip.entryLeft !== null
+              ? `background: linear-gradient(90deg, rgba(var(--${isShort ? "up" : "dn"}-rgb),0.25), var(--surface-06) ${priceStrip.entryLeft}%, rgba(var(--${isShort ? "dn" : "up"}-rgb),0.25))`
+              : ""}
+          ></div>
+          {#if priceStrip.avgLeft !== null}
+            <span class="strip-avg" style="left:{priceStrip.avgLeft}%"></span>
+            <span class="strip-avg-lbl" class:flip={priceStrip.avgLeft > 70} style="left:{priceStrip.avgLeft}%">avg exit {priceStrip.avgText}</span>
+          {/if}
+          {#each priceStrip.marks as m (m.row.tag)}
+            {@const on = isSelected(m.row)}
+            <button
+              type="button"
+              class="strip-mark tx-pick {m.row.kind === 'entry' ? 'entry' : toneOf(m.row.pnl)}"
+              class:labeled={m.showLabel || on}
+              class:on
+              style="left:{m.left}%"
+              title="{m.row.tag} · {px(m.row.price!, 4)}"
+              aria-label="{m.row.tag} at {px(m.row.price!, 4)}"
+              onclick={() => toggleSelectedTx(m.row.kind, m.row.n)}>{m.showLabel || on ? m.row.tag : ""}</button
+            >
+          {/each}
+          <span class="strip-end lo">{px(priceStrip.lo)}{priceStrip.loPct !== null ? ` (${fmtPct(priceStrip.loPct)})` : ""}</span>
+          <span class="strip-end hi">{px(priceStrip.hi)}{priceStrip.hiPct !== null ? ` (${fmtPct(priceStrip.hiPct)})` : ""}</span>
+        </div>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet txTable()}
+  <div class="tt-head">
+    <div class="tt-title">
+      <span>Transactions</span>
+      <span class="tt-hint">click to mark on the chart</span>
+    </div>
+    <button type="button" class="sort-btn" onclick={() => (oldestFirst = !oldestFirst)}>
+      {oldestFirst ? "Oldest first" : "Newest first"} ⇅
+    </button>
+  </div>
+  <div class="tt" role="table" aria-label="Orders">
+    <div class="tt-row tt-cols" role="row">
+      <span role="columnheader">Leg</span>
+      <span role="columnheader">Time</span>
+      <span role="columnheader">Side</span>
+      <span role="columnheader" class="r">Qty</span>
+      <span role="columnheader" class="r">Price</span>
+      <span role="columnheader" class="r">P&amp;L</span>
+      <span role="columnheader" class="r">Held</span>
+    </div>
+    {#each dayGroups as g (g.date)}
+      <div class="tt-day" role="row">
+        <span>{dayTitle(g.date)}</span>
+        {#if g.hasExit}
+          <span class={toneOf(g.pnl)}>{money(g.pnl)} on the day</span>
+        {:else}
+          <span class="opened">{g.hasFirstEntry ? "Opened" : "Added"}</span>
+        {/if}
+      </div>
+      {#each g.rows as r (r.tag)}
+        {@const on = isSelected(r)}
+        {@const amount = grossAmount(r.leg.price, r.leg.quantity, r.leg.buy_sell)}
+        <div
+          id={txRowId(r.kind, r.n)}
+          class="tt-row tx-row"
+          class:selected={on}
+          role="row"
+          tabindex="-1"
+          onclick={() => toggleSelectedTx(r.kind, r.n)}
+          onkeydown={(e) => e.key === "Enter" && toggleSelectedTx(r.kind, r.n)}
+        >
+          <span role="cell"><span class="leg-chip {r.kind === 'entry' ? 'entry' : toneOf(r.pnl)}">{r.tag}</span></span>
+          <span role="cell" class="dim">{r.leg.trade_time || EM_DASH}</span>
+          <span role="cell" class="side-cell">
+            <span class="side {sideClass(r.leg.buy_sell)}">{sideLabel(r.leg.buy_sell)}</span>
+            {#if r.session}<span class="session" title="Outside 9:30–16:00, reading the statement's times as US Eastern">{r.session}</span>{/if}
+          </span>
+          <span role="cell" class="r">{fmtQty(r.qty)}</span>
+          <span role="cell" class="r strong">{r.price !== null ? px(r.price) : EM_DASH}</span>
+          <span role="cell" class="r strong {r.kind === 'exit' ? toneOf(r.pnl) : 'dash'}">{r.kind === "exit" ? money(r.pnl) : EM_DASH}</span>
+          <span role="cell" class="r held">
+            {#if r.held !== null && peakQty}
+              <span class="held-bar"><span style="width:{(r.held / peakQty) * 100}%"></span></span>{fmtQty(r.held)}
+            {:else}{EM_DASH}{/if}
+          </span>
+        </div>
+        {#if on}
+          <div class="tt-detail">
+            <span class="strong">{r.price !== null ? px(r.price, 4) : EM_DASH}</span>
+            {#if amount !== null} · {px(Math.abs(amount))}{/if}
+            {#if r.vsEntry !== null} · <span class={toneOf(r.vsEntry)}>{fmtPct(r.vsEntry)} vs entry</span>{/if}
+            {#if r.leg.pct_of_position !== null} · {num(r.leg.pct_of_position).toFixed(1)}% of the position{/if}
+            <br />
+            {r.leg.fill_count} fill{r.leg.fill_count === 1 ? "" : "s"}
+            · Commission {num(r.leg.commission) !== 0 ? px(Math.abs(num(r.leg.commission))) : EM_DASH}
+            {#if r.leg.ib_order_id} · Order {r.leg.ib_order_id}{/if}
+          </div>
+        {/if}
+      {/each}
+    {/each}
+    <div class="tt-total" role="row">
+      <span>
+        Total <span class="dim"
+          >· {chronoRows.length} order{chronoRows.length === 1 ? "" : "s"}{num(position.commission) !== 0
+            ? ` · comm. ${px(Math.abs(num(position.commission)))}`
+            : ""}</span
+        >
+      </span>
+      {#if position.realized_pnl !== null}
+        <span class={toneOf(num(position.realized_pnl))}>{money(num(position.realized_pnl))}</span>
+      {/if}
+    </div>
+  </div>
 {/snippet}
 
 {#if layout === "page"}
@@ -604,10 +1039,17 @@
     </div>
   </div>
 {:else}
-  <div class="stack">
-    <div class="panel wide-stats">{@render stats()}</div>
-    <div class="panel">{@render charts()}</div>
-    <div class="panel">{@render transactions()}</div>
+  <div class="split">
+    <div class="col">
+      <div class="panel">{@render glance()}</div>
+      <div class="panel">{@render txTable()}</div>
+    </div>
+    <div class="col col-charts">
+      <div class="panel">{@render dailyChart(true)}</div>
+      {#if showIndex}
+        <div class="panel">{@render indexChart(true)}</div>
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -623,10 +1065,32 @@
       grid-template-columns: 1fr;
     }
   }
-  .stack {
+  /* Side panel: trade + transactions left, charts right. The chart column
+     sticks to the top of the panel's scroll, so a long transaction list
+     scrolls past the charts instead of taking them with it. */
+  .split {
+    display: grid;
+    grid-template-columns: 440px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .col {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
+    min-width: 0;
+  }
+  .col-charts {
+    position: sticky;
+    top: 0;
+  }
+  @media (max-width: 1100px) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .col-charts {
+      position: static;
+    }
   }
 
   .panel {
@@ -640,22 +1104,10 @@
     padding: 16px 18px;
     border-bottom: 1px solid var(--border-05);
   }
-  .wide-stats .stats {
-    border-bottom: none;
-  }
   .stat-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px 16px;
-  }
-  /* The panel has the width for all eight stats in two rows. */
-  .wide-stats .stat-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  @media (max-width: 560px) {
-    .wide-stats .stat-grid {
-      grid-template-columns: 1fr 1fr;
-    }
   }
   .stat .lbl {
     font-size: var(--text-2xs);
@@ -844,6 +1296,406 @@
   .chart-headline-sub {
     font-size: var(--text-2xs);
     color: var(--dim-45);
+  }
+
+  .held-chg {
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+  }
+  .held-chg b {
+    font-weight: var(--weight-bold);
+  }
+
+  /* ── At-a-glance card ── */
+  .glance {
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .g-lbl {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dim-55);
+  }
+  .flow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 14px minmax(0, 0.8fr);
+    align-items: start;
+    gap: 4px;
+  }
+  .flow-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .flow-val {
+    font-size: var(--text-md);
+    font-weight: var(--weight-bold);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .flow-sub {
+    font-size: var(--text-2xs);
+    color: var(--dim-55);
+    font-variant-numeric: tabular-nums;
+  }
+  .flow-arrow {
+    padding-top: 15px;
+    text-align: center;
+    color: var(--dim-35);
+  }
+  .g-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .wl {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Each block grows by its share of the position, so the 3px gaps come
+     out of the row instead of pushing a many-exit trade past the card. */
+  .blocks {
+    display: flex;
+    gap: 3px;
+    height: 24px;
+  }
+  .block {
+    min-width: 3px;
+    border: none;
+    border-radius: 5px;
+    /* No padding on the block itself: it would count toward each block's
+       width and flatten the proportions on a many-exit trade. */
+    padding: 0;
+    font: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    color: #fff;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+    background: var(--dim-35);
+    display: flex;
+    align-items: center;
+  }
+  .block > span {
+    padding: 0 7px;
+  }
+  .block.pos {
+    background: var(--up);
+  }
+  .block.neg {
+    background: var(--dn);
+  }
+  .block.open {
+    background: var(--surface-10);
+    color: var(--dim-55);
+    cursor: default;
+  }
+  .block.dim {
+    opacity: 0.45;
+  }
+  .block.on {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--ink);
+  }
+  .block:focus-visible,
+  .strip-mark:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .g-note {
+    margin: 0;
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    color: var(--dim-70);
+  }
+  .strip {
+    position: relative;
+    height: 50px;
+    margin: 0 14px;
+  }
+  .strip-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 22px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--surface-06);
+  }
+  .strip-avg {
+    position: absolute;
+    top: 4px;
+    height: 28px;
+    border-left: 2px dotted var(--dim-45);
+  }
+  .strip-avg-lbl {
+    position: absolute;
+    top: 2px;
+    margin-left: 6px;
+    font-size: var(--text-2xs);
+    color: var(--dim-55);
+    white-space: nowrap;
+  }
+  .strip-avg-lbl.flip {
+    margin-left: 0;
+    transform: translateX(calc(-100% - 6px));
+  }
+  .strip-mark {
+    position: absolute;
+    top: 21px;
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border: 2px solid var(--surface);
+    border-radius: 999px;
+    transform: translateX(-50%);
+    background: var(--dim-45);
+    color: #fff;
+    font: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    line-height: 1;
+    cursor: pointer;
+  }
+  .strip-mark.entry {
+    background: var(--accent);
+  }
+  .strip-mark.pos {
+    background: var(--up);
+  }
+  .strip-mark.neg {
+    background: var(--dn);
+  }
+  /* Labeled tags sit above the track for exits, below it for entries. */
+  .strip-mark.labeled {
+    top: 0;
+    width: auto;
+    height: auto;
+    padding: 3px 5px;
+    border: none;
+    border-radius: 4px;
+  }
+  .strip-mark.labeled.entry {
+    top: 32px;
+  }
+  .strip-mark.on {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--ink);
+    z-index: 1;
+  }
+  .strip-end {
+    position: absolute;
+    top: 34px;
+    font-size: var(--text-2xs);
+    color: var(--dim-55);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .strip-end.lo {
+    left: -14px;
+  }
+  .strip-end.hi {
+    right: -14px;
+  }
+
+  /* ── Transactions table ── */
+  .tt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-05);
+  }
+  .tt-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-bold);
+  }
+  .tt-hint {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-medium);
+    color: var(--dim-55);
+  }
+  .sort-btn {
+    border: 1px solid var(--border-12);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    padding: 4px 9px;
+    font: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sort-btn:hover {
+    background: var(--surface-04);
+  }
+  .tt {
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .tt-row {
+    display: grid;
+    grid-template-columns: 34px 60px minmax(0, 1fr) 40px 64px 76px 62px;
+    column-gap: 4px;
+    align-items: center;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--border-05);
+  }
+  .tt-cols {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dim-55);
+  }
+  .tt .r {
+    text-align: right;
+  }
+  .tt .dim {
+    color: var(--dim-55);
+  }
+  .tt .strong {
+    font-weight: var(--weight-semibold);
+  }
+  .tt .pos,
+  .wl .pos,
+  .held-chg .pos,
+  .flow-val.pos {
+    color: var(--up);
+  }
+  .tt .neg,
+  .wl .neg,
+  .held-chg .neg,
+  .flow-val.neg {
+    color: var(--dn);
+  }
+  .tt .dash {
+    color: var(--dim-35);
+  }
+  .tt-day {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    background: var(--surface-02);
+    border-bottom: 1px solid var(--border-05);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+  }
+  .tt-day .opened {
+    color: var(--accent);
+  }
+  .tt-row.tx-row {
+    cursor: pointer;
+    border-top: none;
+    font-size: var(--text-xs);
+  }
+  .tt-row.tx-row:hover {
+    background: var(--surface-02);
+  }
+  .tt-row.tx-row.selected {
+    background: var(--accent-bg);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .leg-chip {
+    display: inline-block;
+    min-width: 22px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    text-align: center;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    color: var(--dim-55);
+    background: var(--surface-06);
+  }
+  .leg-chip.entry {
+    color: var(--accent);
+    background: var(--accent-bg);
+  }
+  .leg-chip.pos {
+    color: var(--up);
+    background: var(--up-bg);
+  }
+  .leg-chip.neg {
+    color: var(--dn);
+    background: var(--dn-bg);
+  }
+  .side-cell {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .session {
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: var(--weight-bold);
+    white-space: nowrap;
+    color: var(--ai);
+    background: var(--ai-bg);
+  }
+  .tt .held {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    color: var(--dim-55);
+    font-size: var(--text-2xs);
+  }
+  .held-bar {
+    width: 18px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--surface-06);
+    overflow: hidden;
+    flex: none;
+  }
+  .held-bar span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  .tt-detail {
+    padding: 6px 12px 8px 50px;
+    background: var(--accent-bg);
+    box-shadow: inset 3px 0 0 var(--accent);
+    border-bottom: 1px solid var(--border-05);
+    font-size: var(--text-2xs);
+    line-height: 1.6;
+    color: var(--dim-55);
+  }
+  .tt-detail .strong {
+    color: var(--text);
+  }
+  .tt-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    font-weight: var(--weight-bold);
+  }
+  .tt-total .dim {
+    font-weight: var(--weight-semibold);
   }
 
   .chart-empty {

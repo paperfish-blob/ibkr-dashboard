@@ -63,6 +63,15 @@
      *  chart the page is currently looking at. Clamped to the bars that
      *  actually exist; unset draws nothing. */
     bandRange?: { from: string; to: string } | null;
+    /** The pill drawn on bandRange's shaded window; null draws none. */
+    bandLabel?: string | null;
+    /** Draw bandRange over the candles as a multiply tint. Without it the
+     *  band sits under the chart's own opaque canvases and doesn't show. */
+    bandOnTop?: boolean;
+    /** A fixed reference price drawn as a dashed line with its own axis
+     *  label, e.g. a position's average entry price. Unlike selectedMarker
+     *  it isn't tied to a clicked row, so the two can show at once. */
+    referenceLine?: { price: number; label: string; color: string } | null;
     /** "YYYY-MM" -- dims every bar outside this calendar month, e.g. synced
      *  from a hovered month in a P&L chart elsewhere on the page. */
     highlightMonth?: string | null;
@@ -111,6 +120,9 @@
     focusDate = null,
     highlightMonth,
     bandRange = null,
+    bandLabel = "Filtered range",
+    bandOnTop = false,
+    referenceLine = null,
     regimeBands = false,
     apsPane = true,
     extendedAlerts = true,
@@ -520,6 +532,27 @@
     }
   });
 
+  let referencePriceLine: IPriceLine | null = null;
+  $effect(() => {
+    chartVersion;
+    const ref = referenceLine;
+    if (!candles) return;
+    if (referencePriceLine) {
+      candles.removePriceLine(referencePriceLine);
+      referencePriceLine = null;
+    }
+    if (ref) {
+      referencePriceLine = candles.createPriceLine({
+        price: ref.price,
+        color: ref.color,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: ref.label,
+      });
+    }
+  });
+
   $effect(() => {
     chartVersion;
     const date = focusDate;
@@ -632,8 +665,8 @@
     </button>
   {/if}
   {#if band}
-    <div class="band" style="left:{band.left}px;width:{band.width}px;height:{height - (showTimeAxis ? 26 : 0)}px">
-      <span class="band-label">Filtered range</span>
+    <div class="band" class:on-top={bandOnTop} style="left:{band.left}px;width:{band.width}px;height:{height - (showTimeAxis ? 26 : 0)}px">
+      {#if bandLabel}<span class="band-label">{bandLabel}</span>{/if}
     </div>
   {/if}
   <div bind:this={container} class="chart" style="height:{height}px"></div>
@@ -703,6 +736,11 @@
     background: rgba(91, 108, 255, 0.09);
     border-inline: 1px dashed rgba(91, 108, 255, 0.55);
     mix-blend-mode: multiply;
+  }
+  /* Above the chart's canvases (z-index 1-2), below the legend's reset
+     button (3). */
+  .band.on-top {
+    z-index: 3;
   }
   .band-label {
     position: absolute;

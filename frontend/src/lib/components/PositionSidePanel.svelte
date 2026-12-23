@@ -7,13 +7,14 @@
    * swaps what the panel shows.
    *
    * Keys while open: Escape closes, Up/Down step to the previous/next
-   * position (left alone while a transaction row in the panel has them, or
-   * while typing in a field or the command palette).
+   * position (left alone while typing in a field or the command palette),
+   * Left/Right step through the position's own orders.
    */
   import { tick } from "svelte";
   import { fly } from "svelte/transition";
   import PositionDetailView from "./PositionDetailView.svelte";
-  import { fmtMoney, num, toneOf } from "$lib/format";
+  import { fmtDay, fmtMoney, fmtPriceLike, num, toneOf } from "$lib/format";
+  import { exitSummary, fmtPct, holdText } from "$lib/positionStats";
   import { positionDetailParams, type CompanyInfoResult, type Position } from "$lib/api";
 
   interface Props {
@@ -41,6 +42,34 @@
         ? { label: "Open (Partial)", cls: "partial" }
         : { label: "Open (Full)", cls: "full" },
   );
+
+  // "Oct 7, 09:33 → Oct 8, 11:33 · held 26 h · 3 exits" under the symbol.
+  const spanLine = $derived.by(() => {
+    const at = (date: string, time: string) => `${fmtDay(date)}${time ? `, ${time.slice(0, 5)}` : ""}`;
+    const lastExit = position.exit_legs[position.exit_legs.length - 1];
+    const from = position.open_date ? at(position.open_date, position.open_time) : "Before the fetched range";
+    const to = position.is_open ? "now" : lastExit ? at(lastExit.trade_date, lastExit.trade_time) : "";
+    const parts = [to ? `${from} → ${to}` : from];
+    const hold = holdText(position);
+    if (hold) parts.push(hold);
+    if (position.exit_count) parts.push(`${position.exit_count} exit${position.exit_count === 1 ? "" : "s"}`);
+    return parts.join(" · ");
+  });
+  // Under the P&L: the return, and the P&L once commission is taken off
+  // (realized_pnl is IBKR's gross figure; commission is stored apart).
+  const pnlNote = $derived.by(() => {
+    if (position.realized_pnl === null) return "Realized P&L";
+    const parts = ["Realized"];
+    const ret = exitSummary(position).returnPct;
+    if (ret !== null) parts.push(fmtPct(ret));
+    const comm = num(position.commission);
+    if (comm !== 0) {
+      parts.push(
+        `${fmtMoney(num(position.realized_pnl) + comm, position.currency)} after ${fmtPriceLike(Math.abs(comm), position.currency, 2)} comm.`,
+      );
+    }
+    return parts.join(" · ");
+  });
 
   const reduceMotion =
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -125,22 +154,24 @@
             </span>
           {/if}
         </div>
-        {#if companyInfo?.ok && companyInfo.sector && companyInfo.industry}
-          <div class="subtitle">{companyInfo.sector} &rsaquo; {companyInfo.industry}</div>
-        {/if}
+        <div class="subtitle">
+          {spanLine}{#if companyInfo?.ok && companyInfo.sector && companyInfo.industry}<span class="sector">
+              · {companyInfo.sector} &rsaquo; {companyInfo.industry}</span
+            >{/if}
+        </div>
       </div>
       <div class="head-right">
         <div class="total {position.realized_pnl === null ? '' : toneOf(num(position.realized_pnl))}">
           {position.realized_pnl === null ? "open" : fmtMoney(num(position.realized_pnl), position.currency)}
         </div>
-        <div class="total-lbl">Realized P&amp;L</div>
+        <div class="total-lbl">{pnlNote}</div>
       </div>
     </div>
 
     <PositionDetailView {position} layout="panel" bind:companyInfo />
   </div>
 
-  <div class="foot">Esc to close · ↑ ↓ to step through positions</div>
+  <div class="foot">Esc to close · ↑ ↓ to step through positions · ← → to step through orders</div>
 </aside>
 
 <style>
@@ -151,7 +182,9 @@
     bottom: 0;
     /* Above the sticky page header (50), below the command palette. */
     z-index: 200;
-    width: min(800px, 100vw);
+    /* Wide enough for the trade and transactions beside both charts; below
+       1100px the body stacks into one column (see PositionDetailView). */
+    width: min(1240px, 100vw);
     display: flex;
     flex-direction: column;
     background: var(--page);
@@ -210,7 +243,7 @@
   .scroll {
     flex: 1;
     overflow-y: auto;
-    padding: 18px 20px 24px;
+    padding: 14px 20px 20px;
   }
 
   .head {
@@ -218,7 +251,7 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
   .head-left {
     min-width: 0;
@@ -244,6 +277,10 @@
     margin-top: 4px;
     font-size: var(--text-xs);
     color: var(--dim-55);
+    font-variant-numeric: tabular-nums;
+  }
+  .sector {
+    color: var(--dim-45);
   }
   .dir {
     display: inline-block;
