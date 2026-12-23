@@ -12,7 +12,7 @@
    * stacks it, charts first and a little shorter so they stay in view.
    */
   import SkeletonCard from "./SkeletonCard.svelte";
-  import SymbolChart from "./SymbolChart.svelte";
+  import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
     fmtFullDate,
     fmtMoney,
@@ -406,8 +406,8 @@
   }
 
   let rangeSeq = 0;
-  let syncedRange = $state<{ from: string; to: string; seq: number } | null>(null);
-  function reportRange(r: { from: string; to: string } | null): number {
+  let syncedRange = $state<(VisibleRangeReport & { seq: number }) | null>(null);
+  function reportRange(r: VisibleRangeReport | null): number {
     if (!r) return rangeSeq;
     rangeSeq += 1;
     syncedRange = { ...r, seq: rangeSeq };

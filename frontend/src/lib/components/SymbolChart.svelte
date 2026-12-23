@@ -1,3 +1,17 @@
+<script lang="ts" module>
+  /** A visible window as the bars at its two edges ("YYYY-MM-DD") plus how
+   *  far past each one it runs, in bars -- fractional, and beyond the data
+   *  when the chart is panned into the empty space past either end. A
+   *  sibling maps the dates onto its own bars and adds the offsets, so both
+   *  show the same number of bars rather than squeezing a date range. */
+  export interface VisibleRangeReport {
+    from: string;
+    to: string;
+    fromOffset: number;
+    toOffset: number;
+  }
+</script>
+
 <script lang="ts">
   /**
    * Daily candlestick chart with the same indicator set as ui-reference's
@@ -17,7 +31,6 @@
     type IPriceLine,
     type ISeriesApi,
     type MouseEventParams,
-    type Range,
     type SeriesMarker,
     type Time,
     CrosshairMode,
@@ -104,11 +117,11 @@
      *  the initial default view), as {from, to} "YYYY-MM-DD" -- lets a
      *  sibling chart mirror the same horizontal range. Returns the sequence
      *  number stamped on this report, same reasoning as onCrosshairMove. */
-    onVisibleRangeChange?: (range: { from: string; to: string } | null) => number;
+    onVisibleRangeChange?: (range: VisibleRangeReport | null) => number;
     /** Drives this chart's visible range from a sibling's own
      *  onVisibleRangeChange, the same sequence-ordered echo-suppression as
      *  syncCrosshairTime. */
-    syncVisibleRange?: { from: string; to: string; seq: number } | null;
+    syncVisibleRange?: (VisibleRangeReport & { seq: number }) | null;
   }
   let {
     history,
@@ -182,6 +195,17 @@
   // chart backward mid-drag.
   let lastCrosshairSeq = 0;
   let lastRangeSeq = 0;
+
+  // Whether the user is moving THIS chart right now (a pointer held on it,
+  // or a wheel or release just now). Only then does it report its window to
+  // its sibling: a window it was given by that sibling, or by its own
+  // default view, isn't echoed back. Echoing it was what made a drag zoom --
+  // each chart re-applied the other's slightly different window, and they
+  // drifted apart from the one being dragged.
+  let pointerHeld = false;
+  let drivingUntil = 0;
+  const DRIVE_GRACE_MS = 250;
+  const isDriving = () => pointerHeld || performance.now() < drivingUntil;
 
   // Only the hovered month's own candles get recolored, to a deepened
   // version of whichever hue they'd already be -- every other candle gets
@@ -461,9 +485,32 @@
     interactAbort = new AbortController();
     container.addEventListener("pointerdown", markInteracted, { capture: true, signal: interactAbort.signal });
     container.addEventListener("wheel", markInteracted, { capture: true, passive: true, signal: interactAbort.signal });
+    container.addEventListener(
+      "pointerdown",
+      () => {
+        pointerHeld = true;
+      },
+      { capture: true, signal: interactAbort.signal },
+    );
+    container.addEventListener(
+      "wheel",
+      () => {
+        drivingUntil = performance.now() + DRIVE_GRACE_MS;
+      },
+      { capture: true, passive: true, signal: interactAbort.signal },
+    );
+    const release = () => {
+      if (!pointerHeld) return;
+      pointerHeld = false;
+      drivingUntil = performance.now() + DRIVE_GRACE_MS;
+    };
+    window.addEventListener("pointerup", release, { signal: interactAbort.signal });
+    window.addEventListener("pointercancel", release, { signal: interactAbort.signal });
 
     restoreView = () => {
       programmatic = true;
+      // Reset is the user's own move too, so the sibling follows it.
+      drivingUntil = performance.now() + DRIVE_GRACE_MS;
       applyDefaultView();
       viewMoved = false;
       interacted = false;
@@ -483,12 +530,16 @@
       lastCrosshairSeq = onCrosshairMove?.(t) ?? lastCrosshairSeq;
     });
 
-    chart.timeScale().subscribeVisibleTimeRangeChange((range: Range<Time> | null) => {
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (!isDriving()) return;
       if (!range) {
         onVisibleRangeChange?.(null);
         return;
       }
-      const r = { from: timeToIso(range.from), to: timeToIso(range.to) };
+      const last = bars.length - 1;
+      const i0 = Math.min(last, Math.max(0, Math.round(range.from)));
+      const i1 = Math.min(last, Math.max(0, Math.round(range.to)));
+      const r = { from: bars[i0].time, to: bars[i1].time, fromOffset: range.from - i0, toOffset: range.to - i1 };
       lastRangeSeq = onVisibleRangeChange?.(r) ?? lastRangeSeq;
     });
 
@@ -631,9 +682,24 @@
     const range = syncVisibleRange;
     if (!chart || !range || range.seq <= lastRangeSeq) return;
     lastRangeSeq = range.seq;
-    chart.timeScale().setVisibleRange({
-      from: Math.floor(new Date(range.from).getTime() / 1000) as unknown as Time,
-      to: Math.floor(new Date(range.to).getTime() / 1000) as unknown as Time,
+    const bars = untrack(() => history) ?? [];
+    if (!bars.length) return;
+    // This chart's own bar for a date: the first on or after it (the two
+    // symbols' calendars can differ by a holiday), clamped to the data.
+    const indexOf = (date: string) => {
+      let lo = 0;
+      let hi = bars.length - 1;
+      if (date >= bars[hi].time) return hi;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (bars[mid].time < date) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    chart.timeScale().setVisibleLogicalRange({
+      from: indexOf(range.from) + range.fromOffset,
+      to: indexOf(range.to) + range.toOffset,
     });
   });
 
