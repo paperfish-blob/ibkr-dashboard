@@ -59,3 +59,27 @@ def test_fetch_company_info_does_not_cache_a_failed_lookup():
     asyncio.run(fetch_company_info("ARMn", info_fetcher=failing_fetcher))
 
     assert calls == ["ARM", "ARM"]
+
+
+def test_fetch_company_info_shows_half_an_answer_without_caching_it():
+    # finvizfinance returns None for a classification link it can't find --
+    # Finviz renaming its industry link once turned every lookup into a 500.
+    calls = []
+
+    def fetcher(ticker: str) -> tuple[str | None, str | None]:
+        calls.append(ticker)
+        return "Technology", None
+
+    result = asyncio.run(fetch_company_info("AMATn", info_fetcher=fetcher))
+    asyncio.run(fetch_company_info("AMATn", info_fetcher=fetcher))
+
+    assert result.ok is True
+    assert result.sector == "Technology"
+    assert result.industry == ""
+    assert calls == ["AMAT", "AMAT"]
+
+
+def test_fetch_company_info_treats_none_for_both_as_not_found():
+    result = asyncio.run(fetch_company_info("QQQ", info_fetcher=lambda t: (None, None)))
+    assert result.ok is False
+    assert result.error

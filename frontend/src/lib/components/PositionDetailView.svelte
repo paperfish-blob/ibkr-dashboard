@@ -752,6 +752,10 @@
   const symbolHeldChange = $derived(heldChange(marketData?.ok ? marketData.bars : []));
 
   // ── Header ───────────────────────────────────────────────────────────
+  /** "Technology › Semiconductors" -- or whichever half Finviz gave back. */
+  const classification = $derived(
+    companyInfo?.ok ? [companyInfo.sector, companyInfo.industry].filter(Boolean).join(" › ") : "",
+  );
   const status = $derived(
     !position.is_open
       ? { label: "Closed", cls: "closed" }
@@ -1199,9 +1203,7 @@
       {/if}
     </div>
     <div class="subtitle">
-      {spanLine}{#if companyInfo?.ok && companyInfo.sector && companyInfo.industry}<span class="sector">
-          · {companyInfo.sector} &rsaquo; {companyInfo.industry}</span
-        >{/if}
+      {spanLine}{#if classification}<span class="sector">{` · ${classification}`}</span>{/if}
     </div>
   </div>
   <div class="head-right">

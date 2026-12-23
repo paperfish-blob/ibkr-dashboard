@@ -16,7 +16,10 @@ from finvizfinance.quote import finvizfinance
 from ..models import CompanyInfoResult
 from .market_data import plain_ticker
 
-InfoFetcher = Callable[[str], tuple[str, str]]
+# Either value can be None: finvizfinance returns None (with a warning) for a
+# classification link it can't find on the page -- an ETF has none, and a
+# Finviz markup change can hide one that's really there.
+InfoFetcher = Callable[[str], tuple[str | None, str | None]]
 
 # Finviz's fundament page is a real scrape (~1s round trip) and a company's
 # sector/industry essentially never changes -- caching by plain ticker avoids
@@ -25,7 +28,7 @@ InfoFetcher = Callable[[str], tuple[str, str]]
 _cache: dict[str, tuple[str, str]] = {}
 
 
-def _fetch_info(ticker: str) -> tuple[str, str]:
+def _fetch_info(ticker: str) -> tuple[str | None, str | None]:
     """Runs in a worker thread -- finvizfinance does blocking HTTP under the hood."""
     info = finvizfinance(ticker).ticker_fundament()
     return info.get("Sector", ""), info.get("Industry", "")
@@ -47,11 +50,17 @@ async def fetch_company_info(
         return CompanyInfoResult(ok=True, symbol=ticker, sector=sector, industry=industry)
 
     try:
-        sector, industry = await asyncio.to_thread(fetcher, ticker)
+        raw_sector, raw_industry = await asyncio.to_thread(fetcher, ticker)
     except Exception as exc:
         return CompanyInfoResult(ok=False, symbol=ticker, error=f"Finviz lookup failed: {exc}")
+    sector = (raw_sector or "").strip()
+    industry = (raw_industry or "").strip()
     if not sector and not industry:
         return CompanyInfoResult(ok=False, symbol=ticker, error=f"No sector/industry found for {ticker}")
 
-    _cache[ticker] = (sector, industry)
+    # Half an answer is still shown, but not cached -- the missing half is
+    # more likely a scrape that broke than a company without one, so the
+    # next lookup gets another go at it.
+    if sector and industry:
+        _cache[ticker] = (sector, industry)
     return CompanyInfoResult(ok=True, symbol=ticker, sector=sector, industry=industry)
