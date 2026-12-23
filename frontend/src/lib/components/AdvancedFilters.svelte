@@ -85,6 +85,28 @@
       (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0),
   );
 
+  // One column per kind of filter -- when, breadth at entry, price change
+  // -- side by side, so the popover grows wider rather than taller.
+  const columns = $derived(1 + (breadth ? 1 : 0) + (priceChange ? 1 : 0));
+
+  // The widest layout the window has room for -- three columns, then the
+  // basics as a row over the other two, then one column. The panel opens
+  // leftwards from the Filters button and slides right as far as it must
+  // to stay on screen (the toolbar wraps on narrow windows, moving the
+  // button left).
+  const WIDTHS = { wide: { 1: 360, 2: 760, 3: 1100 }, mid: { 1: 360, 2: 760, 3: 820 }, narrow: { 1: 360, 2: 360, 3: 360 } };
+  const EDGE = 16;
+  let layout = $state<"wide" | "mid" | "narrow">("wide");
+  let shift = $state(0);
+  function fit() {
+    if (!container) return;
+    const r = container.getBoundingClientRect();
+    const room = window.innerWidth - 2 * EDGE;
+    const n = columns as 1 | 2 | 3;
+    layout = room >= WIDTHS.wide[n] ? "wide" : room >= WIDTHS.mid[n] ? "mid" : "narrow";
+    shift = Math.max(0, EDGE - (r.right - WIDTHS[layout][n]));
+  }
+
   const categoryList = $derived([...categories.keys()].sort((a, b) => (categories.get(b) ?? 0) - (categories.get(a) ?? 0)));
 
   function toggleCategory(cat: string) {
@@ -136,6 +158,13 @@
 
   $effect(() => {
     if (!open) return;
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
+
+  $effect(() => {
+    if (!open) return;
     function onDocClick(e: MouseEvent) {
       // The path as dispatched, not e.target's place now: a click that
       // swaps its own button out (a price-change rule unfolding, ×) has
@@ -155,7 +184,9 @@
   </button>
 
   {#if open}
-    <div class="panel">
+    <div class="panel {layout}" class:cols-2={columns === 2} class:cols-3={columns === 3} style:right="{-shift}px">
+      <div class="cols">
+      <div class="col basics">
       <div class="sec">
         <div class="sec-label">Date range</div>
         <div class="date-row">
@@ -211,8 +242,11 @@
         </div>
       {/if}
 
+      </div>
+
       {#if breadth}
-        <div class="sec breadth">
+        <div class="col">
+        <div class="sec">
           <div class="sec-label">
             Breadth at entry <span class="sec-hint">close before the buy</span>
           </div>
@@ -233,17 +267,21 @@
             />
           </div>
         </div>
+        </div>
       {/if}
 
       {#if priceChange}
-        <div class="sec breadth">
+        <div class="col">
+        <div class="sec">
           <div class="sec-label">
             Price change before entry <span class="sec-hint">up to the close before the buy</span>
           </div>
           {#if priceChange.error}<div class="sec-error">{priceChange.error}</div>{/if}
           <PriceChangeFilter rules={priceChange.rules} values={priceChange.values} onChange={priceChange.onChange} />
         </div>
+        </div>
       {/if}
+      </div>
 
       <div class="foot">
         <button class="clear-link" onclick={clearAll} disabled={activeCount === 0}>Clear all</button>
@@ -312,11 +350,71 @@
   .sec {
     margin-bottom: 14px;
   }
-  .sec:last-of-type {
+  .sec:last-child {
     margin-bottom: 0;
   }
-  .sec.breadth {
-    padding-top: 12px;
+
+  /* Columns side by side: the basics (dates, side, category) at a fixed
+   * width, then breadth and price change sharing the rest. With less room
+   * ("mid") the basics become a row across the top with the other two
+   * below; with less still ("narrow") it's one column, each section under
+   * the last. */
+  .panel.wide.cols-2 {
+    width: 760px;
+  }
+  .panel.wide.cols-3 {
+    width: 1100px;
+  }
+  .panel.mid.cols-2 {
+    width: 760px;
+  }
+  .panel.mid.cols-3 {
+    width: 820px;
+  }
+  .cols {
+    display: flex;
+    gap: 22px;
+  }
+  .col {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .col + .col {
+    padding-left: 22px;
+    border-left: 1px solid var(--border-05);
+  }
+  .col.basics {
+    flex: 0 0 250px;
+  }
+  .panel.mid.cols-3 .cols {
+    flex-wrap: wrap;
+    row-gap: 14px;
+  }
+  .panel.mid.cols-3 .col.basics {
+    flex: 1 0 100%;
+    display: grid;
+    grid-template-columns: 1.6fr 0.8fr 1fr;
+    gap: 22px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-05);
+  }
+  .panel.mid.cols-3 .col.basics .sec {
+    margin-bottom: 0;
+  }
+  .panel.mid.cols-3 .col.basics + .col {
+    padding-left: 0;
+    border-left: none;
+  }
+  .panel.narrow .cols {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .panel.narrow .col.basics {
+    flex: none;
+  }
+  .panel.narrow .col + .col {
+    padding: 12px 0 0;
+    border-left: none;
     border-top: 1px solid var(--border-05);
   }
   .measures {
