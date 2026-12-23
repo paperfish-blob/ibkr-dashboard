@@ -181,6 +181,11 @@ export const ANY_BREADTH: BreadthRange = [0, 100];
 export const posAbv50 = persisted<BreadthRange>("ibkr.pos.abv50", ANY_BREADTH);
 export const posAbv200 = persisted<BreadthRange>("ibkr.pos.abv200", ANY_BREADTH);
 
+/** The same filters for Positions Overview's Monthly P&L card -- kept apart
+ *  from the Positions page's, so setting one never changes the other. */
+export const overviewAbv50 = persisted<BreadthRange>("ibkr.posOverview.abv50", ANY_BREADTH);
+export const overviewAbv200 = persisted<BreadthRange>("ibkr.posOverview.abv200", ANY_BREADTH);
+
 /** A stored or typed range made safe to use: numbers, clamped to 0-100,
  *  low end first. */
 export function breadthRange(r: unknown): BreadthRange {

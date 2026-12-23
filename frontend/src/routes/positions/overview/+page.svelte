@@ -19,6 +19,9 @@
   import CumulativeChart from "$lib/components/CumulativeChart.svelte";
   import OpenPositionCountPanel from "$lib/components/OpenPositionCountPanel.svelte";
   import MonthlyPnL from "$lib/components/MonthlyPnL.svelte";
+  import BreadthFilterButton from "$lib/components/BreadthFilterButton.svelte";
+  import BreadthChips from "$lib/components/BreadthChips.svelte";
+  import { breadthLookups } from "$lib/breadth";
   import IndexBenchmark from "$lib/components/IndexBenchmark.svelte";
   import TopPositions from "$lib/components/TopPositions.svelte";
   import SkeletonCard from "$lib/components/SkeletonCard.svelte";
@@ -36,6 +39,11 @@
     type PosGroupBy,
     monthlyPnlView,
     type MonthlyPnlView,
+    overviewAbv50,
+    overviewAbv200,
+    breadthRange,
+    isAnyBreadth,
+    type BreadthRange,
   } from "$lib/stores";
 
   const POLL_MS = 30_000;
@@ -242,6 +250,42 @@
 
   const streaks = $derived($positions ? buildStreaks($positions.positions, $posGroupBy) : new Map());
 
+  // Breadth at entry (ABV/50, ABV/200 at the close before the buy) filters
+  // the Monthly P&L card only -- the headline, the cumulative chart and the
+  // rest of the page keep every position. Whichever date the months are
+  // bucketed by, the reading is always the one before the entry.
+  const abv50Range = $derived(breadthRange($overviewAbv50));
+  const abv200Range = $derived(breadthRange($overviewAbv200));
+  const breadthActive = $derived($breadthLookups.ok && !(isAnyBreadth(abv50Range) && isAnyBreadth(abv200Range)));
+  const inRange = (v: number | null, r: BreadthRange) => isAnyBreadth(r) || (v !== null && v >= r[0] && v <= r[1]);
+
+  /** The positions the card buckets: closed, with the date it groups by. */
+  const cardPool = $derived.by(() => {
+    const dateOf = $posGroupBy === "exit" ? (p: Position) => p.exit_date : (p: Position) => p.open_date;
+    return ($positions?.positions ?? []).filter((p) => !p.is_open && dateOf(p));
+  });
+  const poolBreadth = $derived(
+    $breadthLookups.ok
+      ? cardPool.map((p): [number | null, number | null] =>
+          p.open_date ? [$breadthLookups.at50(p.open_date), $breadthLookups.at200(p.open_date)] : [null, null],
+        )
+      : [],
+  );
+  /** The card's positions once the range filters, or null while nothing does. */
+  const inRangePositions = $derived(
+    breadthActive
+      ? cardPool.filter((_, i) => inRange(poolBreadth[i][0], abv50Range) && inRange(poolBreadth[i][1], abv200Range))
+      : null,
+  );
+  const monthSeries = $derived(inRangePositions ? buildSeries(inRangePositions, $posGroupBy) : series);
+  const monthWinRates = $derived(inRangePositions ? buildWinRates(inRangePositions, $posGroupBy) : winRates);
+  const monthRRStats = $derived(inRangePositions ? buildRRStats(inRangePositions, $posGroupBy) : rrStats);
+  const monthStreaks = $derived(inRangePositions ? buildStreaks(inRangePositions, $posGroupBy) : streaks);
+
+  function setBreadth(ma: 50 | 200, r: BreadthRange) {
+    (ma === 50 ? overviewAbv50 : overviewAbv200).set(breadthRange(r));
+  }
+
   // Same reasoning as the main Overview page: hovering a month older than
   // what's been fetched has no bars for the QQQ chart to zoom to, so the
   // window grows to cover this page's own earliest bucketed date (which
@@ -284,7 +328,19 @@
     const lastDay = new Date(y, m, 0).getDate();
     const dateFrom = `${key}-01`;
     const dateTo = `${key}-${String(lastDay).padStart(2, "0")}`;
-    return `/positions?year=${y}&filter=closed&dateFrom=${dateFrom}&dateTo=${dateTo}&groupBy=${$posGroupBy}`;
+    // The card's breadth range goes along, so the list matches the bar.
+    const breadth = breadthActive
+      ? (
+          [
+            ["abv50", abv50Range],
+            ["abv200", abv200Range],
+          ] as const
+        )
+          .filter(([, r]) => !isAnyBreadth(r))
+          .map(([k, r]) => `&${k}=${r.join("-")}`)
+          .join("")
+      : "";
+    return `/positions?year=${y}&filter=closed&dateFrom=${dateFrom}&dateTo=${dateTo}&groupBy=${$posGroupBy}${breadth}`;
   }
 
   async function handleRefresh() {
@@ -343,18 +399,37 @@
     <div class="gap"></div>
     <div class="side-grid">
       <MonthlyPnL
-        {series}
+        series={monthSeries}
         {currency}
         unit="position"
         caption={monthCaption}
         monthLink={positionsMonthLink}
-        {winRates}
-        {rrStats}
-        {streaks}
+        winRates={monthWinRates}
+        rrStats={monthRRStats}
+        streaks={monthStreaks}
+        compare={inRangePositions ? { series, winRates, rrStats } : undefined}
         onHoverMonth={(m) => (hoveredMonth = m)}
         view={$monthlyPnlView}
         onViewChange={(v: MonthlyPnlView) => monthlyPnlView.set(v)}
-      />
+      >
+        {#snippet controls()}
+          {#if $breadthLookups.ok}
+            <BreadthFilterButton values={poolBreadth} abv50={abv50Range} abv200={abv200Range} onChange={setBreadth} />
+          {/if}
+        {/snippet}
+        {#snippet banner({ flips })}
+          {#if inRangePositions}
+            <BreadthChips
+              abv50={abv50Range}
+              abv200={abv200Range}
+              onChange={setBreadth}
+              matched={inRangePositions.length}
+              total={cardPool.length}
+              {flips}
+            />
+          {/if}
+        {/snippet}
+      </MonthlyPnL>
       <IndexBenchmark symbol="QQQ" name="Nasdaq 100" bars={qqqBars} highlightMonth={hoveredMonth} />
     </div>
     <div class="gap"></div>

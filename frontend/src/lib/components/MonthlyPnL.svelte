@@ -12,6 +12,7 @@
    */
   import { fmtMoney, num, toneOf, EM_DASH } from "$lib/format";
   import type { CumulativePoint } from "$lib/api";
+  import type { Snippet } from "svelte";
   import SegToggle from "./SegToggle.svelte";
 
   interface Props {
@@ -62,6 +63,20 @@
      *  the choice can be shared across every page that embeds this panel. */
     view?: "charts" | "table";
     onViewChange?: (view: "charts" | "table") => void;
+    /** The same data before a filter (Positions Overview's breadth at
+     *  entry) -- when given, every month of it keeps its place on the axis,
+     *  each chart draws it as a faint bar behind the filtered one on one
+     *  shared scale, a month whose P&L changes sign is marked, and the
+     *  headline reads "+$X of +$Y". Leave it out while nothing filters. */
+    compare?: {
+      series: CumulativePoint[];
+      winRates?: Map<string, { wins: number; total: number }>;
+      rrStats?: Map<string, { winSum: number; winCount: number; lossSum: number; lossCount: number }>;
+    };
+    /** Extra controls in the header, before Charts | Table. */
+    controls?: Snippet;
+    /** A row under the header, given how many months change sign. */
+    banner?: Snippet<[{ flips: number }]>;
   }
   let {
     series,
@@ -75,6 +90,9 @@
     onHoverMonth,
     view = "charts",
     onViewChange,
+    compare,
+    controls,
+    banner,
   }: Props = $props();
   const unitPlural = $derived(`${unit}s`);
   const unitCountLabel = $derived(`${unit[0].toUpperCase()}${unit.slice(1)} count`);
@@ -90,27 +108,35 @@
     maxLossStreak: number | null;
   }
 
-  const months = $derived.by((): MonthBucket[] => {
+  function monthLabel(key: string): string {
+    const [y, m] = key.split("-").map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+  }
+
+  function bucketMonths(
+    daily: CumulativePoint[],
+    wr: Props["winRates"],
+    rs: Props["rrStats"],
+    st: Props["streaks"],
+  ): MonthBucket[] {
     const buckets = new Map<string, MonthBucket>();
-    for (const p of series) {
+    for (const p of daily) {
       const key = p.date.slice(0, 7);
       let b = buckets.get(key);
       if (!b) {
-        const [y, m] = key.split("-").map(Number);
-        const label = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
-        const w = winRates?.get(key);
-        const r = rrStats?.get(key);
+        const w = wr?.get(key);
+        const r = rs?.get(key);
         const rr = r && r.winCount > 0 && r.lossCount > 0 ? (r.winSum / r.winCount) / (r.lossSum / r.lossCount) : null;
-        const s = streaks?.get(key);
+        const s = st?.get(key);
         b = {
           key,
-          label,
+          label: monthLabel(key),
           total: 0,
           trades: 0,
           winRate: w && w.total > 0 ? (w.wins / w.total) * 100 : null,
           rr,
-          maxWinStreak: streaks ? (s?.maxWinStreak ?? 0) : null,
-          maxLossStreak: streaks ? (s?.maxLossStreak ?? 0) : null,
+          maxWinStreak: st ? (s?.maxWinStreak ?? 0) : null,
+          maxLossStreak: st ? (s?.maxLossStreak ?? 0) : null,
         };
         buckets.set(key, b);
       }
@@ -118,7 +144,49 @@
       b.trades += p.trade_count;
     }
     return [...buckets.values()].sort((a, b) => a.key.localeCompare(b.key));
+  }
+
+  /** The unfiltered months, one per month on the axis, or null when
+   *  nothing filters. Same order (and so the same index) as `months`. */
+  const ghosts = $derived(compare ? bucketMonths(compare.series, compare.winRates, compare.rrStats, undefined) : null);
+
+  const months = $derived.by((): MonthBucket[] => {
+    const own = bucketMonths(series, winRates, rrStats, streaks);
+    if (!ghosts) return own;
+    // A month with nothing left in range still keeps its column.
+    const byKey = new Map(own.map((m) => [m.key, m]));
+    return ghosts.map(
+      (g) =>
+        byKey.get(g.key) ?? {
+          key: g.key,
+          label: g.label,
+          total: 0,
+          trades: 0,
+          winRate: null,
+          rr: null,
+          maxWinStreak: streaks ? 0 : null,
+          maxLossStreak: streaks ? 0 : null,
+        },
+    );
   });
+
+  /** Per month: the filtered P&L's sign differs from the whole month's. */
+  const flipAt = $derived(
+    months.map((m, i) => {
+      const g = ghosts?.[i];
+      return !!g && m.trades > 0 && g.total !== 0 && m.total > 0 !== g.total > 0;
+    }),
+  );
+  const flipCount = $derived(flipAt.filter(Boolean).length);
+
+  /** A month's x-axis tick: ▲/▼ where the filter turns it positive/negative. */
+  function monthTick(i: number): string {
+    const name = months[i].label.split(" ")[0];
+    return flipAt[i] ? `${name} ${months[i].total > 0 ? "▲" : "▼"}` : name;
+  }
+
+  /** Filtered values that are really empty read as a dash, not $0.00. */
+  const isEmpty = (m: MonthBucket) => !!ghosts && m.trades === 0;
 
   // Table view lists months latest-first, unlike the charts (which read
   // left-to-right as a timeline) and the mini-strip above the table (which
@@ -130,6 +198,10 @@
 
   const grandTotal = $derived(months.reduce((sum, m) => sum + m.total, 0));
   const totalTrades = $derived(months.reduce((sum, m) => sum + m.trades, 0));
+  const ghostTotal = $derived(ghosts?.reduce((sum, m) => sum + m.total, 0) ?? 0);
+  const ghostTrades = $derived(ghosts?.reduce((sum, m) => sum + m.trades, 0) ?? 0);
+  /** The bars' scale covers both the filtered and the unfiltered months. */
+  const scaleMonths = $derived(ghosts ? [...months, ...ghosts] : months);
 
   // Weighted across every closed position, not an average of the per-month
   // percentages -- a 100%-of-1 month and a 40%-of-50 month shouldn't count
@@ -206,7 +278,7 @@
     const scale = (plotH * 0.48) / maxAbsTotal;
     return months.map((m, i) => {
       const up = m.total >= 0;
-      const h = Math.max(1, Math.abs(m.total) * scale);
+      const h = isEmpty(m) ? 0 : Math.max(1, Math.abs(m.total) * scale);
       return { x: xs[i], y: up ? zeroY - h : zeroY, w: barW, h, up };
     });
   });
@@ -216,6 +288,14 @@
     return up
       ? `M${x},${y + r} a${r},${r} 0 0 1 ${r},${-r} h${w - 2 * r} a${r},${r} 0 0 1 ${r},${r} v${h - r} h${-w} Z`
       : `M${x},${y} h${w} v${h - r} a${r},${r} 0 0 1 ${-r},${r} h${-(w - 2 * r)} a${r},${r} 0 0 1 ${-r},${-r} Z`;
+  }
+
+  /** The unfiltered month's bar, for the charts that rise from a baseline. */
+  function ghostPath(i: number, x: number, baseY: number, height: (g: MonthBucket) => number): string {
+    const g = ghosts?.[i];
+    if (!g || !barLayout) return "";
+    const h = height(g);
+    return barPath(x, baseY - h, barLayout.barW, h, true, Math.min(4, barLayout.barW / 2, h));
   }
 
   // ---- P&L bars (diverging around zero) ----
@@ -231,24 +311,35 @@
     up: boolean;
     path: string;
     labelY: number;
+    ghost: string;
+    ghostLabelY: number;
   }
+
+  /** At least this tall when the scale is set by the unfiltered months, so a
+   *  small in-range month still shows next to a large one. */
+  const MIN_COMPARE_BAR = 3;
 
   const pnlBars = $derived.by((): { bars: PnlBar[]; zeroY: number } | null => {
     if (!months.length || !barLayout) return null;
     const { barW, xs } = barLayout;
     const plotH = PNL_H - PNL_PAD_TOP - PNL_PAD_BOTTOM;
     const zeroY = PNL_PAD_TOP + plotH * 0.6;
-    const maxUp = Math.max(0, ...months.map((m) => Math.max(m.total, 0)));
-    const maxDown = Math.max(0, ...months.map((m) => Math.max(-m.total, 0)));
+    const maxUp = Math.max(0, ...scaleMonths.map((m) => Math.max(m.total, 0)));
+    const maxDown = Math.max(0, ...scaleMonths.map((m) => Math.max(-m.total, 0)));
     const upScale = (plotH * 0.6) / (maxUp || 1);
     const downScale = (plotH * 0.4) / (maxDown || 1);
 
     const out: PnlBar[] = months.map((m, i) => {
       const x = xs[i];
       const up = m.total >= 0;
-      const h = Math.abs(up ? m.total * upScale : m.total * downScale);
+      let h = Math.abs(up ? m.total * upScale : m.total * downScale);
+      if (ghosts && m.total !== 0) h = Math.max(MIN_COMPARE_BAR, h);
       const y = up ? zeroY - h : zeroY;
       const r = Math.min(4, barW / 2, h);
+      const g = ghosts?.[i];
+      const gUp = (g?.total ?? 0) >= 0;
+      const gh = g ? Math.abs(gUp ? g.total * upScale : g.total * downScale) : 0;
+      const gy = gUp ? zeroY - gh : zeroY;
       return {
         ...m,
         x,
@@ -257,7 +348,9 @@
         h,
         up,
         path: barPath(x, y, barW, h, up, r),
-        labelY: up ? y - 6 : y + h + 12,
+        labelY: m.trades === 0 && ghosts ? zeroY - 6 : up ? y - 6 : y + h + 12,
+        ghost: g ? barPath(x, gy, barW, gh, gUp, Math.min(4, barW / 2, gh)) : "",
+        ghostLabelY: gUp ? gy - 6 : gy + gh + 12,
       };
     });
     return { bars: out, zeroY };
@@ -275,6 +368,7 @@
     w: number;
     h: number;
     path: string;
+    ghost: string;
   }
 
   const tradesBars = $derived.by((): { bars: TradesBar[]; baseY: number } | null => {
@@ -282,7 +376,7 @@
     const { barW, xs } = barLayout;
     const plotH = TRADES_H - TRADES_PAD_TOP - TRADES_PAD_BOTTOM;
     const baseY = TRADES_H - TRADES_PAD_BOTTOM;
-    const maxTrades = Math.max(1, ...months.map((m) => m.trades));
+    const maxTrades = Math.max(1, ...scaleMonths.map((m) => m.trades));
     const scale = plotH / maxTrades;
 
     const out: TradesBar[] = months.map((m, i) => {
@@ -290,7 +384,7 @@
       const h = m.trades * scale;
       const y = baseY - h;
       const r = Math.min(4, barW / 2, h);
-      return { ...m, x, y, w: barW, h, path: barPath(x, y, barW, h, true, r) };
+      return { ...m, x, y, w: barW, h, path: barPath(x, y, barW, h, true, r), ghost: ghostPath(i, x, baseY, (g) => g.trades * scale) };
     });
     return { bars: out, baseY };
   });
@@ -314,6 +408,7 @@
     h: number;
     up: boolean;
     path: string;
+    ghost: string;
   }
 
   const winBars = $derived.by((): { bars: WinBar[]; refY: number } | null => {
@@ -330,7 +425,8 @@
       const h = (rate / 100) * plotH;
       const y = baseY - h;
       const r = Math.min(4, barW / 2, h);
-      return { ...m, x, y, w: barW, h, up, path: barPath(x, y, barW, h, true, r) };
+      const ghost = ghostPath(i, x, baseY, (g) => ((g.winRate ?? 0) / 100) * plotH);
+      return { ...m, x, y, w: barW, h, up, path: barPath(x, y, barW, h, true, r), ghost };
     });
     return { bars: out, refY };
   });
@@ -351,6 +447,7 @@
     h: number;
     up: boolean;
     path: string;
+    ghost: string;
   }
 
   const rrBars = $derived.by((): { bars: RRBar[]; refY: number } | null => {
@@ -358,7 +455,7 @@
     const { barW, xs } = barLayout;
     const plotH = RR_H - RR_PAD_TOP - RR_PAD_BOTTOM;
     const baseY = RR_H - RR_PAD_BOTTOM;
-    const maxRR = Math.max(RR_REF, ...months.map((m) => m.rr ?? 0));
+    const maxRR = Math.max(RR_REF, ...scaleMonths.map((m) => m.rr ?? 0));
     const scale = plotH / (maxRR * 1.18);
     const refY = baseY - RR_REF * scale;
 
@@ -369,7 +466,8 @@
       const h = rr * scale;
       const y = baseY - h;
       const r = Math.min(4, barW / 2, h);
-      return { ...m, x, y, w: barW, h, up, path: barPath(x, y, barW, h, true, r) };
+      const ghost = ghostPath(i, x, baseY, (g) => (g.rr ?? 0) * scale);
+      return { ...m, x, y, w: barW, h, up, path: barPath(x, y, barW, h, true, r), ghost };
     });
     return { bars: out, refY };
   });
@@ -440,6 +538,7 @@
       <div class="caption">{caption}</div>
     </div>
     <div class="hd-mid">
+      {@render controls?.()}
       <SegToggle
         options={[
           { label: "Charts", value: "charts" },
@@ -450,14 +549,23 @@
       />
     </div>
     <div class="hd-right">
-      <div class="val {toneOf(grandTotal)}">{fmtMoney(grandTotal, currency)}</div>
+      <div class="val {toneOf(grandTotal)}">
+        {fmtMoney(grandTotal, currency)}{#if ghosts}<span class="of">{` of ${fmtMoney(ghostTotal, currency)}`}</span>{/if}
+      </div>
       <div class="sub">
-        {totalTrades} {totalTrades === 1 ? unit : unitPlural}{overallWinRate !== null
+        {totalTrades}{ghosts ? ` of ${ghostTrades}` : ""} {totalTrades === 1 && !ghosts ? unit : unitPlural}{overallWinRate !== null
           ? ` · ${overallWinRate.toFixed(0)}% win rate`
           : ""}{overallRR !== null ? ` · ${overallRR.toFixed(1)}R avg R:R` : ""}
       </div>
     </div>
   </div>
+
+  {@render banner?.({ flips: flipCount })}
+  {#if ghosts && view === "charts"}
+    <div class="legend">
+      <span class="swatch in"></span>In range<span class="swatch all"></span>All {unitPlural}
+    </div>
+  {/if}
 
   {#if !pnlBars || !tradesBars || !barLayout}
     <div class="empty">No realizing trades in this statement period.</div>
@@ -468,6 +576,7 @@
           <rect
             class="hover-band"
             class:active={hoveredIndex === i}
+            class:flip={flipAt[i]}
             x={barLayout.xs[i] - BAR_GAP / 2}
             y={0}
             width={barLayout.barW + BAR_GAP}
@@ -532,7 +641,7 @@
                       style="width:{(Math.min(1, Math.abs(m.total) / maxAbsTotal) * 50).toFixed(1)}%"
                     ></div>
                   </div>
-                  <span class="pnl-val {toneOf(m.total)}">{fmtMoney(m.total, currency)}</span>
+                  <span class="pnl-val {toneOf(m.total)}">{isEmpty(m) ? EM_DASH : fmtMoney(m.total, currency)}</span>
                 </div>
               </td>
               <td class="num tabular">{m.trades}</td>
@@ -586,6 +695,7 @@
             <rect
               class="hover-band"
               class:active={hoveredIndex === i}
+            class:flip={flipAt[i]}
               x={barLayout.xs[i] - BAR_GAP / 2}
               y={0}
               width={barLayout.barW + BAR_GAP}
@@ -596,6 +706,7 @@
           {/each}
           <line class="zero-line" x1={PAD_L} y1={pnlBars.zeroY} x2={CHART_W - PAD_R} y2={pnlBars.zeroY} />
           {#each pnlBars.bars as bar, i (bar.key)}
+            {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
             <path
               class="bar-rect"
               d={bar.path}
@@ -605,12 +716,17 @@
             />
             {#if barLayout.showValueLabels}
               <text class="bar-label" x={bar.x + bar.w / 2} y={bar.labelY} text-anchor="middle">
-                {fmtMoney(bar.total, currency)}
+                {isEmpty(bar) ? EM_DASH : fmtMoney(bar.total, currency)}
               </text>
+              {#if flipAt[i] && ghosts}
+                <text class="bar-label muted" x={bar.x + bar.w / 2} y={bar.ghostLabelY} text-anchor="middle">
+                  all {fmtMoney(ghosts[i].total, currency)}
+                </text>
+              {/if}
             {/if}
             {#if i % barLayout.monthLabelEvery === 0}
-              <text class="bar-month" x={bar.x + bar.w / 2} y={PNL_H - 6} text-anchor="middle">
-                {bar.label.split(" ")[0]}
+              <text class="bar-month" class:flip={flipAt[i]} x={bar.x + bar.w / 2} y={PNL_H - 6} text-anchor="middle">
+                {monthTick(i)}
               </text>
             {/if}
           {/each}
@@ -620,8 +736,16 @@
             <div class="t-month">{months[hoveredIndex].label}</div>
             <div class="t-val {toneOf(months[hoveredIndex].total)}">{fmtMoney(months[hoveredIndex].total, currency)}</div>
             <div class="t-sub">
-              {months[hoveredIndex].trades} {months[hoveredIndex].trades === 1 ? unit : unitPlural}
+              {months[hoveredIndex].trades} {months[hoveredIndex].trades === 1 ? unit : unitPlural}{ghosts ? " in range" : ""}
             </div>
+            {#if ghosts}
+              {@const g = ghosts[hoveredIndex]}
+              {@const outside = g.total - months[hoveredIndex].total}
+              <div class="t-row t-sep"><span>All of {g.label.split(" ")[0]}</span><b class={toneOf(g.total)}>{fmtMoney(g.total, currency)}</b></div>
+              <div class="t-sub">{g.trades} {g.trades === 1 ? unit : unitPlural}</div>
+              <div class="t-row"><span>Outside the range</span><b class={toneOf(outside)}>{fmtMoney(outside, currency)}</b></div>
+              <div class="t-sub">{g.trades - months[hoveredIndex].trades} {g.trades - months[hoveredIndex].trades === 1 ? unit : unitPlural}</div>
+            {/if}
           </div>
         {/if}
       </div>
@@ -637,6 +761,7 @@
             <rect
               class="hover-band"
               class:active={hoveredIndex === i}
+            class:flip={flipAt[i]}
               x={barLayout.xs[i] - BAR_GAP / 2}
               y={0}
               width={barLayout.barW + BAR_GAP}
@@ -647,6 +772,7 @@
           {/each}
           <line class="base-line" x1={PAD_L} y1={tradesBars.baseY} x2={CHART_W - PAD_R} y2={tradesBars.baseY} />
           {#each tradesBars.bars as bar, i (bar.key)}
+            {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
             <path
               class="bar-rect"
               d={bar.path}
@@ -660,8 +786,8 @@
               </text>
             {/if}
             {#if i % barLayout.monthLabelEvery === 0}
-              <text class="bar-month" x={bar.x + bar.w / 2} y={TRADES_H - 6} text-anchor="middle">
-                {bar.label.split(" ")[0]}
+              <text class="bar-month" class:flip={flipAt[i]} x={bar.x + bar.w / 2} y={TRADES_H - 6} text-anchor="middle">
+                {monthTick(i)}
               </text>
             {/if}
           {/each}
@@ -690,6 +816,7 @@
               <rect
                 class="hover-band"
                 class:active={hoveredIndex === i}
+            class:flip={flipAt[i]}
                 x={barLayout.xs[i] - BAR_GAP / 2}
                 y={0}
                 width={barLayout.barW + BAR_GAP}
@@ -700,6 +827,7 @@
             {/each}
             <line class="ref-line" x1={PAD_L} y1={winBars.refY} x2={CHART_W - PAD_R} y2={winBars.refY} />
             {#each winBars.bars as bar, i (bar.key)}
+              {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
               <path
                 class="bar-rect"
                 d={bar.path}
@@ -719,8 +847,8 @@
                 </text>
               {/if}
               {#if i % barLayout.monthLabelEvery === 0}
-                <text class="bar-month" x={bar.x + bar.w / 2} y={WIN_H - 6} text-anchor="middle">
-                  {bar.label.split(" ")[0]}
+                <text class="bar-month" class:flip={flipAt[i]} x={bar.x + bar.w / 2} y={WIN_H - 6} text-anchor="middle">
+                {monthTick(i)}
                 </text>
               {/if}
             {/each}
@@ -753,6 +881,7 @@
               <rect
                 class="hover-band"
                 class:active={hoveredIndex === i}
+            class:flip={flipAt[i]}
                 x={barLayout.xs[i] - BAR_GAP / 2}
                 y={0}
                 width={barLayout.barW + BAR_GAP}
@@ -763,6 +892,7 @@
             {/each}
             <line class="ref-line" x1={PAD_L} y1={rrBars.refY} x2={CHART_W - PAD_R} y2={rrBars.refY} />
             {#each rrBars.bars as bar, i (bar.key)}
+              {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
               <path
                 class="bar-rect"
                 d={bar.path}
@@ -782,8 +912,8 @@
                 </text>
               {/if}
               {#if i % barLayout.monthLabelEvery === 0}
-                <text class="bar-month" x={bar.x + bar.w / 2} y={RR_H - 6} text-anchor="middle">
-                  {bar.label.split(" ")[0]}
+                <text class="bar-month" class:flip={flipAt[i]} x={bar.x + bar.w / 2} y={RR_H - 6} text-anchor="middle">
+                {monthTick(i)}
                 </text>
               {/if}
             {/each}
@@ -810,7 +940,7 @@
         {#each months as m (m.key)}
           <button class="tile" onclick={() => openMonth(m.key)} title="Open {m.label} in Transactions">
             <div class="tile-month">{m.label}</div>
-            <div class="tile-val {toneOf(m.total)}">{fmtMoney(m.total, currency)}</div>
+            <div class="tile-val {toneOf(m.total)}">{isEmpty(m) ? EM_DASH : fmtMoney(m.total, currency)}</div>
             <div class="tile-trades">{m.trades} {m.trades === 1 ? unit : unitPlural}</div>
             {#if m.winRate !== null || m.rr !== null || m.maxWinStreak || m.maxLossStreak}
               <div class="tile-stats">
@@ -848,7 +978,6 @@
     background: var(--surface);
     border: 1px solid var(--border-05);
     border-radius: var(--radius-lg);
-    overflow: hidden;
   }
   .hd {
     display: flex;
@@ -861,8 +990,14 @@
   .hd-mid {
     margin-left: auto;
     padding-top: 1px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .hd-left {
+    /* Shrinks (the caption wraps) before the total drops to its own row. */
+    flex: 1 1 220px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -900,6 +1035,11 @@
   }
   .hd-right .val.neg {
     color: var(--dn);
+  }
+  .hd-right .val .of {
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    color: var(--dim-45);
   }
   .hd-right .sub {
     font-size: var(--text-2xs);
@@ -1066,6 +1206,11 @@
     display: block;
     overflow: visible;
   }
+  .bar-label,
+  .bar-month,
+  .ref-label {
+    pointer-events: none;
+  }
   .bar-label {
     font-size: 10px;
     font-weight: var(--weight-semibold);
@@ -1090,8 +1235,44 @@
     cursor: pointer;
     transition: fill 0.12s;
   }
+  .hover-band.flip {
+    fill: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
   .hover-band.active {
     fill: var(--accent-bg);
+  }
+  .bar-month.flip {
+    fill: var(--accent);
+    font-weight: var(--weight-bold);
+  }
+  .ghost {
+    fill: var(--surface-06);
+    stroke: var(--border-18);
+    stroke-width: 1;
+    stroke-dasharray: 3 2;
+    pointer-events: none;
+    transition: opacity 0.12s;
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 22px 0;
+    font-size: var(--text-2xs);
+    color: var(--dim-55);
+  }
+  .legend .swatch {
+    width: 12px;
+    height: 9px;
+    border-radius: 2px;
+  }
+  .legend .swatch.in {
+    background: var(--up);
+  }
+  .legend .swatch.all {
+    margin-left: 10px;
+    background: var(--surface-06);
+    border: 1px dashed var(--border-18);
   }
   .zero-line {
     stroke: var(--border-12);
@@ -1142,6 +1323,25 @@
   }
   .tooltip .t-val.neutral {
     color: var(--accent);
+  }
+  .tooltip .t-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    color: var(--dim-55);
+    font-variant-numeric: tabular-nums;
+    margin-top: 4px;
+  }
+  .tooltip .t-row b.pos {
+    color: var(--up);
+  }
+  .tooltip .t-row b.neg {
+    color: var(--dn);
+  }
+  .tooltip .t-sep {
+    border-top: 1px solid var(--border-08);
+    padding-top: 5px;
+    margin-top: 6px;
   }
   .tooltip .t-sub {
     color: var(--dim-45);
