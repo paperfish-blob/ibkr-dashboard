@@ -21,7 +21,7 @@
   import MonthlyPnL from "$lib/components/MonthlyPnL.svelte";
   import BreadthFilterButton from "$lib/components/BreadthFilterButton.svelte";
   import BreadthChips from "$lib/components/BreadthChips.svelte";
-  import { breadthLookups } from "$lib/breadth";
+  import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
   import IndexBenchmark from "$lib/components/IndexBenchmark.svelte";
   import TopPositions from "$lib/components/TopPositions.svelte";
   import SkeletonCard from "$lib/components/SkeletonCard.svelte";
@@ -430,7 +430,7 @@
           {/if}
         {/snippet}
       </MonthlyPnL>
-      <IndexBenchmark symbol="QQQ" name="Nasdaq 100" bars={qqqBars} highlightMonth={hoveredMonth} />
+      <IndexBenchmark symbol="QQQ" name="Nasdaq 100" bars={qqqBars} highlightMonth={hoveredMonth} breadth={BREADTH_MAS} />
     </div>
     <div class="gap"></div>
     <div class="side-grid">

@@ -24,6 +24,7 @@
     posEntryLength,
     type EntryLabels,
   } from "$lib/stores";
+  import { BREADTH_MAS } from "$lib/breadth";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
     fmtMoney,
@@ -58,9 +59,6 @@
   }
   let { position, columns = 2 }: Props = $props();
   const oneCol = $derived(columns === 1);
-  // Market breadth under the QQQ chart: % of US stocks above their 50- and
-  // 200-day averages.
-  const BREADTH_MAS = [50, 200];
 
   // Sector/industry for the header's subtitle.
   let companyInfo = $state<CompanyInfoResult | null>(null);

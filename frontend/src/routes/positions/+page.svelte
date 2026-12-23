@@ -42,7 +42,7 @@
     type PosFilter,
     type PosGroupBy,
   } from "$lib/stores";
-  import { breadthLookups } from "$lib/breadth";
+  import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
 
   const POLL_MS = 30_000;
 
@@ -501,7 +501,7 @@
   {#if $positionsLoading && !$positions}
     <SkeletonCard height={480} rows={8} />
   {:else if $positions}
-    <IndexBenchmark symbol="QQQ" name="Nasdaq 100" bars={qqqBars} range={qqqRange} />
+    <IndexBenchmark symbol="QQQ" name="Nasdaq 100" bars={qqqBars} range={qqqRange} breadth={BREADTH_MAS} />
     <div class="gap"></div>
     <StreakFlow
       runs={streakRuns}

@@ -59,6 +59,9 @@ function onlyWeekendBetween(older: string, newer: string): boolean {
   return true;
 }
 
+/** The strips shown under a QQQ chart: ABV/50, then ABV/200. */
+export const BREADTH_MAS = [50, 200];
+
 export interface BreadthLookups {
   /** Both series loaded -- false until then, and for good when the shared
    *  close data can't be read. */

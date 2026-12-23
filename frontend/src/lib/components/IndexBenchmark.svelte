@@ -24,8 +24,11 @@
      *  across exactly it, and 1M-YTD are measured back from the window's
      *  end. Left undefined (Overview), none of that applies. */
     range?: { from: string | null; to: string | null };
+    /** Market-breadth strips under the chart, by SMA window -- [50, 200]
+     *  for ABV/50 then ABV/200 (see SymbolChart). None by default. */
+    breadth?: number[];
   }
-  let { symbol, name, bars, highlightMonth = null, range }: Props = $props();
+  let { symbol, name, bars, highlightMonth = null, range, breadth = [] }: Props = $props();
   const rangeMode = $derived(range !== undefined);
 
   // When a specific year is selected in the period picker, every tile
@@ -223,6 +226,8 @@
         regimeBands
         apsPane
         extendedAlerts
+        {breadth}
+        breadthHeight={80}
       />
 
       <div class="idx-tfs" class:six={rangeMode}>
