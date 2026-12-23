@@ -25,7 +25,7 @@
     EM_DASH,
     fmtDay,
   } from "$lib/format";
-  import { exitSummary, fmtPct, priceMovePct, sessionTag } from "$lib/positionStats";
+  import { exitSummary, fmtPct, legColor, legTag, priceMovePct, sessionTag } from "$lib/positionStats";
   import {
     api,
     positionDetailParams,
@@ -174,7 +174,7 @@
     const adjusted = Math.abs(adjPrice - rawPrice) > 0.0001;
     return {
       price: adjPrice,
-      label: `${tx.kind === "entry" ? "Entry" : "Exit"} ${tx.n} · ${fmtPriceLike(adjPrice, position.currency, 4)}${adjusted ? " (split-adj.)" : ""}`,
+      label: `${legTag(tx.kind, tx.n, num(row.leg.realized_pnl))} · ${fmtPriceLike(adjPrice, position.currency, 4)}${adjusted ? " (split-adj.)" : ""}`,
       color: sideClass(row.leg.buy_sell) === "sell" ? "#ef4444" : "#5b6cff",
     };
   });
@@ -215,10 +215,11 @@
     JSON.stringify(
       txRows.map(({ kind, leg, n }) => {
         const isSell = sideClass(leg.buy_sell) === "sell";
+        const pnl = num(leg.realized_pnl);
         return {
           time: leg.trade_date,
-          label: `${kind === "entry" ? "E" : "X"}${n}`,
-          color: isSell ? "#ef4444" : "#5b6cff",
+          label: legTag(kind, n, pnl),
+          color: legColor(kind, isSell, pnl),
           shape: isSell ? ("arrowDown" as const) : ("arrowUp" as const),
           position: isSell ? ("aboveBar" as const) : ("belowBar" as const),
         };
@@ -488,12 +489,13 @@
       const qty = Math.abs(num(r.leg.quantity));
       held += r.kind === "entry" ? qty : -qty;
       const price = r.leg.price !== null ? num(r.leg.price) : null;
+      const pnl = num(r.leg.realized_pnl);
       return {
         ...r,
-        tag: `${r.kind === "entry" ? "E" : "X"}${r.n}`,
+        tag: legTag(r.kind, r.n, pnl),
         qty,
         price,
-        pnl: num(r.leg.realized_pnl),
+        pnl,
         held: peakQty === null ? null : Math.max(0, held),
         session: sessionTag(r.leg.trade_time),
         vsEntry: r.kind === "exit" ? priceMovePct(entryPx, price, position.direction) : null,
@@ -649,7 +651,7 @@
   });
 
   // Chart extras for the panel: the held days shaded on both charts, the
-  // entry price as a line, and one marker per day and side (X1–3) instead
+  // entry price as a line, and one marker per day and letter (W1–3) instead
   // of a stack of labels on a single candle. Built from primitives so a
   // poll that changes nothing hands the charts the same objects.
   const heldRange = $derived(heldFrom && heldTo ? { from: heldFrom, to: heldTo } : null);
@@ -658,17 +660,25 @@
     entryRefPrice === null ? null : { price: entryRefPrice, label: "Entry", color: "#5b6cff" },
   );
   const panelMarkersKey = $derived.by(() => {
-    const groups: { time: string; kind: string; tags: string[]; isSell: boolean }[] = [];
+    // One marker per day and letter: a day with W1, W2 and L3 shows
+    // "W1–2" and "L3"; numbers that skip (W1, W3) are listed, not ranged.
+    const groups: { time: string; letter: string; ns: number[]; isSell: boolean; color: string }[] = [];
     for (const r of chronoRows) {
-      const g = groups.find((x) => x.time === r.leg.trade_date && x.kind === r.kind);
-      if (g) g.tags.push(r.tag);
-      else groups.push({ time: r.leg.trade_date, kind: r.kind, tags: [r.tag], isSell: sideClass(r.leg.buy_sell) === "sell" });
+      const letter = r.tag[0];
+      const g = groups.find((x) => x.time === r.leg.trade_date && x.letter === letter);
+      if (g) g.ns.push(r.n);
+      else {
+        const isSell = sideClass(r.leg.buy_sell) === "sell";
+        groups.push({ time: r.leg.trade_date, letter, ns: [r.n], isSell, color: legColor(r.kind, isSell, r.pnl) });
+      }
     }
+    const nums = (ns: number[]) =>
+      ns.length === 1 ? `${ns[0]}` : ns.every((v, i) => i === 0 || v === ns[i - 1] + 1) ? `${ns[0]}–${ns[ns.length - 1]}` : ns.join(",");
     return JSON.stringify(
       groups.map((g) => ({
         time: g.time,
-        label: g.tags.length === 1 ? g.tags[0] : `${g.tags[0]}–${g.tags[g.tags.length - 1].slice(1)}`,
-        color: g.isSell ? "#ef4444" : "#5b6cff",
+        label: `${g.letter}${nums(g.ns)}`,
+        color: g.color,
         shape: g.isSell ? "arrowDown" : "arrowUp",
         position: g.isSell ? "aboveBar" : "belowBar",
       })),

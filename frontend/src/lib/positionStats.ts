@@ -86,3 +86,18 @@ export function sessionTag(time: string): "Pre-mkt" | "After-hrs" | null {
   if (time >= "16:00:00") return "After-hrs";
   return null;
 }
+
+/** An order's short label: E1, E2... for entries; for exits W (a profit)
+ *  or L (a loss) plus the exit's place in time order, so W1 W2 L3 still
+ *  counts 1, 2, 3. A break-even exit keeps a neutral X. */
+export function legTag(kind: "entry" | "exit", n: number, pnl: number): string {
+  if (kind === "entry") return `E${n}`;
+  return `${pnl > 0 ? "W" : pnl < 0 ? "L" : "X"}${n}`;
+}
+
+/** Marker colour for an order on the chart: entries by side (as before),
+ *  exits green for a win and red for a loss. */
+export function legColor(kind: "entry" | "exit", isSell: boolean, pnl: number): string {
+  if (kind === "entry") return isSell ? "#ef4444" : "#5b6cff";
+  return pnl > 0 ? "#22c55e" : pnl < 0 ? "#ef4444" : "#9ca3af";
+}
