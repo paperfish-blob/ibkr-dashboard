@@ -58,3 +58,12 @@ const ABV200: BreadthProfile = {
 export function breadthProfile(ma: number): BreadthProfile {
   return ma === 200 ? ABV200 : ABV50;
 }
+
+/**
+ * The same levels as the strips, for a reading shown as a number: only the
+ * ones that mean something get a colour -- 80%+ stretched (red), 70-80 high
+ * and 20-30 low (orange), 20% or less washed out (green). null in between.
+ */
+export function breadthLevelColor(v: number): string | null {
+  return v >= 80 ? RED : v >= 70 ? ORANGE : v <= 20 ? GREEN : v <= 30 ? ORANGE : null;
+}

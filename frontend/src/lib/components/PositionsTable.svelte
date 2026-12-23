@@ -78,8 +78,10 @@
     toneOf,
     EM_DASH,
   } from "$lib/format";
-  import { positionDetailParams, type Position, type PositionLeg } from "$lib/api";
-  import type { PosGroupBy } from "$lib/stores";
+  import { positionDetailParams, type BreadthHistoryResponse, type Position, type PositionLeg } from "$lib/api";
+  import { posBreadthMode, type BreadthMode, type PosGroupBy } from "$lib/stores";
+  import { breadthBefore, loadBreadth } from "$lib/breadth";
+  import { breadthLevelColor } from "$lib/breadthZones";
   import SegToggle from "./SegToggle.svelte";
 
   interface Props {
@@ -148,10 +150,37 @@
 
   const displayGroups = $derived(groupPositionsByDay(positions, groupBy));
 
-  /** Symbol, Status, Side, Qty + Price/Amount/Comm./Order ID + Realized P&L etc. */
-  const totalCols = 15;
-  /** The day band spans everything left of its count and total cells. */
-  const dayRowSpan = totalCols - 2;
+  // ── Market breadth ─────────────────────────────────────────────────────
+  // ABV/50 and ABV/200 -- % of US stocks above their 50/200-day averages --
+  // at the close before each entry. Shown on every position's row, or once
+  // on each day's row in the same two columns (posBreadthMode). The columns
+  // only appear once the series has loaded: without the shared close data
+  // there's nothing to show.
+  let abv50 = $state<BreadthHistoryResponse | null>(null);
+  let abv200 = $state<BreadthHistoryResponse | null>(null);
+  $effect(() => {
+    let live = true;
+    loadBreadth(50).then((r) => live && (abv50 = r)).catch(() => {});
+    loadBreadth(200).then((r) => live && (abv200 = r)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  });
+  const showBreadth = $derived(!!abv50?.ok && !!abv200?.ok);
+  const before50 = $derived(breadthBefore(abv50));
+  const before200 = $derived(breadthBefore(abv200));
+  const breadthOnDays = $derived($posBreadthMode === "days");
+  const BREADTH_OPTIONS = [
+    { label: "Columns", value: "columns" },
+    { label: "Day rows", value: "days" },
+  ];
+
+  /** Symbol, Status, Side, Qty + Price/Amount/Comm./Order ID + Realized P&L
+   *  etc., and the two breadth columns when they're shown. */
+  const totalCols = $derived(showBreadth ? 17 : 15);
+  /** The day band spans everything left of its count, breadth and total
+   *  cells. */
+  const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2));
 
   /** How many trading days elapsed between one day band and the previous
    *  one -- weekends never count, since the market isn't open then anyway,
@@ -217,11 +246,43 @@
   ];
 </script>
 
+{#snippet breadthCell(v: number | null, day: string, onDay: boolean)}
+  {@const color = v === null ? null : breadthLevelColor(v)}
+  <td
+    class="num abv-cell"
+    class:on-day={onDay}
+    title={v === null ? "No reading for the close before this day" : `At the close before ${fmtFullDate(day)}`}
+  >
+    {#if v === null}
+      <span class="dash">{EM_DASH}</span>
+    {:else}
+      <span class="abv-dot" style:background={color ?? "var(--dim-20)"}></span><span
+        class="abv-val"
+        class:level={color !== null}
+        style:color>{v.toFixed(1)}%</span
+      >
+    {/if}
+  </td>
+{/snippet}
+
 <div class="panel">
   {#if positions.length === 0}
     <div class="empty">No positions in this statement period.</div>
   {:else}
     <div class="gap-filter-row">
+      {#if showBreadth}
+        <span
+          class="gap-filter-label"
+          title="% of US stocks above their 50- and 200-day averages, at the close before each entry"
+          >Breadth <span class="filter-hint">ABV/50 · ABV/200</span></span
+        >
+        <SegToggle
+          options={BREADTH_OPTIONS}
+          active={$posBreadthMode}
+          onChange={(v) => posBreadthMode.set(v as BreadthMode)}
+        />
+        <span class="filter-sep" aria-hidden="true"></span>
+      {/if}
       <span class="gap-filter-label">Show trading-day gaps</span>
       <SegToggle options={GAP_OPTIONS} active={gapFilter} onChange={(v) => (gapFilter = v as GapFilter)} />
     </div>
@@ -243,6 +304,10 @@
             <th class="num">Comm.</th>
             <th>Exit Date</th>
             <th class="num">Pos %</th>
+            {#if showBreadth}
+              <th class="num abv" title="% of US stocks above their 50-day average, at the close before entry">ABV/50</th>
+              <th class="num abv" title="% of US stocks above their 200-day average, at the close before entry">ABV/200</th>
+            {/if}
             <th class="num">Realized P&amp;L</th>
           </tr>
         </thead>
@@ -255,6 +320,15 @@
                 {#if group.date}<span class="wd">&middot; {weekdayFull(group.date)}</span>{/if}
               </td>
               <td class="day-count num">{group.rows.length}</td>
+              {#if showBreadth}
+                {#if breadthOnDays && group.date}
+                  {@render breadthCell(before50(group.date), group.date, true)}
+                  {@render breadthCell(before200(group.date), group.date, true)}
+                {:else}
+                  <td class="abv-cell"></td>
+                  <td class="abv-cell"></td>
+                {/if}
+              {/if}
               <td class="day-total num {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
             </tr>
 
@@ -321,6 +395,15 @@
                 {#if exitTime(p)}<span class="wd-abbr">{exitTime(p)}</span>{/if}
               </td>
               <td class="num dash">{EM_DASH}</td>
+              {#if showBreadth}
+                {#if !breadthOnDays && p.open_date}
+                  {@render breadthCell(before50(p.open_date), p.open_date, false)}
+                  {@render breadthCell(before200(p.open_date), p.open_date, false)}
+                {:else}
+                  <td class="abv-cell"></td>
+                  <td class="abv-cell"></td>
+                {/if}
+              {/if}
               <td class="num pnl {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
                 {p.realized_pnl === null ? "open" : fmtMoney(num(p.realized_pnl), currency)}
               </td>
@@ -347,6 +430,7 @@
                   <td class="num dim">{num(leg.commission) !== 0 ? fmtPriceLike(Math.abs(num(leg.commission)), p.currency, 2) : EM_DASH}</td>
                   <td></td>
                   <td class="num">{leg.pct_of_position !== null ? `${num(leg.pct_of_position).toFixed(1)}%` : EM_DASH}</td>
+                  {#if showBreadth}<td class="abv-cell"></td><td class="abv-cell"></td>{/if}
                   <td class="num pnl {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
                 </tr>
               {/each}
@@ -421,6 +505,52 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--dim-45);
+  }
+  .filter-hint {
+    margin-left: 3px;
+    font-weight: var(--weight-medium);
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--dim-35);
+  }
+  .filter-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border-08);
+  }
+
+  /* Breadth: a tinted pair of columns, so they read as market context
+     rather than part of the trade. */
+  th.abv,
+  td.abv-cell {
+    background: rgba(91, 108, 255, 0.035);
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .day-row td.abv-cell {
+    background: rgba(91, 108, 255, 0.07);
+  }
+  tbody tr.day-row:hover td.abv-cell {
+    background: rgba(91, 108, 255, 0.07);
+  }
+  td.abv-cell .dash {
+    color: var(--dim-35);
+  }
+  .abv-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 5px;
+    border-radius: 50%;
+    vertical-align: 1px;
+  }
+  .abv-val {
+    font-weight: var(--weight-medium);
+  }
+  .abv-val.level,
+  td.on-day .abv-val {
+    font-weight: var(--weight-semibold);
   }
 
   .scroll {

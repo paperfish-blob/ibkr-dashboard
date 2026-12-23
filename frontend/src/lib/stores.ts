@@ -202,6 +202,13 @@ export function entryHalfBars(v: unknown): number {
   return Number.isFinite(n) ? Math.min(ENTRY_LENGTH_MAX, Math.max(ENTRY_LENGTH_MIN, n)) : 5;
 }
 
+export type BreadthMode = "columns" | "days";
+
+/** Where the Positions table shows ABV/50 and ABV/200: on every position's
+ *  row ("columns", the default), or once on each day's row, in the same
+ *  two columns ("days"). */
+export const posBreadthMode = persisted<BreadthMode>("ibkr.pos.breadthMode", "columns");
+
 export type MonthlyPnlView = "charts" | "table";
 
 /** Layout the Monthly panel (MonthlyPnL.svelte) renders in -- stacked bar
