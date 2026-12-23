@@ -13,8 +13,14 @@
    */
   import { untrack } from "svelte";
   import SkeletonCard from "./SkeletonCard.svelte";
-  import SegToggle from "./SegToggle.svelte";
-  import { posEntryLabels, type EntryLabels } from "$lib/stores";
+  import {
+    ENTRY_LENGTH_MAX,
+    ENTRY_LENGTH_MIN,
+    entryHalfBars,
+    posEntryLabels,
+    posEntryLength,
+    type EntryLabels,
+  } from "$lib/stores";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
     fmtFullDate,
@@ -746,10 +752,28 @@
         })
       : [],
   );
-  const ENTRY_LABEL_OPTIONS = [
+  // Entry line settings: the length presets sit in the daily chart's
+  // toolbar; the ··· menu holds On line / On axis and a 1-20 day slider.
+  // A length that isn't a preset shows as its own pill beside them.
+  const ENTRY_LABEL_OPTIONS: { label: string; value: EntryLabels }[] = [
     { label: "On line", value: "line" },
     { label: "On axis", value: "axis" },
   ];
+  const ENTRY_LENGTH_PRESETS = [2, 5, 10];
+  const entryHalf = $derived(entryHalfBars($posEntryLength));
+  let entryMenuOpen = $state(false);
+  let entryCtlEl: HTMLDivElement | undefined = $state();
+  // Escape closes just the menu -- caught on the way down, before the side
+  // panel's own Escape (which skips anything already handled) closes it.
+  function entryMenuKeydown(e: KeyboardEvent) {
+    if (entryMenuOpen && e.key === "Escape") {
+      e.preventDefault();
+      entryMenuOpen = false;
+    }
+  }
+  function entryMenuOutside(e: PointerEvent) {
+    if (entryMenuOpen && !entryCtlEl?.contains(e.target as Node)) entryMenuOpen = false;
+  }
   const panelMarkersKey = $derived.by(() => {
     // One marker per day and letter: a day with W1, W2 and L3 shows
     // "W1–2" and "L3"; numbers that skip (W1, W3) are listed, not ranged.
@@ -798,6 +822,9 @@
   const qqqHeldChange = $derived(heldChange(qqqBars));
   const symbolHeldChange = $derived(heldChange(marketData?.ok ? marketData.bars : []));
 </script>
+
+<svelte:window onkeydowncapture={entryMenuKeydown} />
+<svelte:document onpointerdown={entryMenuOutside} />
 
 {#snippet stats()}
   <div class="stats">
@@ -923,13 +950,63 @@
       <span class="chart-sub">Daily Chart</span>
     </div>
     {#if panel && marketData?.ok && entrySegments.length}
-      <div class="entry-labels">
-        <SegToggle
-          label="Entry price"
-          options={ENTRY_LABEL_OPTIONS}
-          active={$posEntryLabels}
-          onChange={(v) => posEntryLabels.set(v as EntryLabels)}
-        />
+      <div class="entry-ctl" bind:this={entryCtlEl}>
+        <div class="mini-seg" role="group" aria-label="Entry line length">
+          <span class="mini-seg-label">Line</span>
+          {#each ENTRY_LENGTH_PRESETS as d (d)}
+            <button
+              class:active={entryHalf === d}
+              aria-pressed={entryHalf === d}
+              title="Entry lines run {d} trading days either side of each buy"
+              onclick={() => posEntryLength.set(d)}>±{d}d</button
+            >
+          {/each}
+          {#if !ENTRY_LENGTH_PRESETS.includes(entryHalf)}
+            <button class="active" aria-pressed="true" title="Custom length -- change it in the ··· menu" onclick={() => (entryMenuOpen = true)}
+              >±{entryHalf}d</button
+            >
+          {/if}
+        </div>
+        <button
+          class="entry-more"
+          class:open={entryMenuOpen}
+          aria-haspopup="true"
+          aria-expanded={entryMenuOpen}
+          aria-label="More entry line settings"
+          title="More entry line settings"
+          onclick={() => (entryMenuOpen = !entryMenuOpen)}>···</button
+        >
+        {#if entryMenuOpen}
+          <div class="entry-menu" role="group" aria-label="Entry line settings">
+            <div class="menu-row">
+              <span class="menu-label">Price</span>
+              <div class="mini-seg">
+                {#each ENTRY_LABEL_OPTIONS as o (o.value)}
+                  <button class:active={$posEntryLabels === o.value} aria-pressed={$posEntryLabels === o.value} onclick={() => posEntryLabels.set(o.value)}
+                    >{o.label}</button
+                  >
+                {/each}
+              </div>
+            </div>
+            <div class="menu-row">
+              <div class="menu-head">
+                <span class="menu-label">Custom length</span>
+                <span class="menu-val">±{entryHalf} trading days</span>
+              </div>
+              <input
+                type="range"
+                min={ENTRY_LENGTH_MIN}
+                max={ENTRY_LENGTH_MAX}
+                step="1"
+                value={entryHalf}
+                aria-label="Entry line length, trading days either side of each buy"
+                oninput={(e) => posEntryLength.set(Number(e.currentTarget.value))}
+              />
+              <div class="menu-scale"><span>1</span><span>5</span><span>10</span><span>20</span></div>
+            </div>
+            <span class="menu-note">Remembered for every position.</span>
+          </div>
+        {/if}
       </div>
     {/if}
     {#if panel && marketData?.ok}
@@ -968,6 +1045,7 @@
       bandOnTop
       entrySegments={panel ? entrySegments : []}
       entryLabels={$posEntryLabels}
+      entryHalfBars={entryHalf}
       onCrosshairMove={reportCrosshair}
       syncCrosshairTime={syncedCrosshair}
       onVisibleRangeChange={reportRange}
@@ -1489,17 +1567,152 @@
   .chart-headline {
     text-align: right;
   }
-  /* Between the title and the headline, compact enough for the toolbar. */
-  .entry-labels {
+  /* Between the title and the headline: the length presets, then the
+     ··· menu with the rest of the entry line settings. */
+  .entry-ctl {
+    position: relative;
     margin-left: auto;
     align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
-  .entry-labels :global(.seg-label) {
+  .mini-seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .mini-seg-label {
     padding: 4px 8px;
-  }
-  .entry-labels :global(.seg-btn) {
-    padding: 4px 9px;
     font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim-55);
+    display: inline-flex;
+    align-items: center;
+  }
+  .mini-seg button {
+    padding: 4px 9px;
+    border: none;
+    border-left: 1px solid var(--border-05);
+    background: transparent;
+    color: var(--dim-70);
+    font-family: var(--font-sans);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-medium);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .mini-seg > :first-child {
+    border-left: none;
+  }
+  .mini-seg button:hover:not(.active) {
+    color: var(--ink);
+    background: rgba(12, 13, 16, 0.04);
+  }
+  .mini-seg button.active {
+    background: var(--ink);
+    color: #fff;
+    font-weight: var(--weight-semibold);
+  }
+  .entry-more {
+    width: 28px;
+    height: 25px;
+    border: 1px solid rgba(91, 108, 255, 0.45);
+    border-radius: 6px;
+    background: rgba(91, 108, 255, 0.06);
+    color: #5b6cff;
+    font-size: 14px;
+    font-weight: var(--weight-bold);
+    letter-spacing: 1px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .entry-more:hover,
+  .entry-more.open {
+    border-color: #5b6cff;
+    background: rgba(91, 108, 255, 0.16);
+  }
+  .entry-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 10;
+    width: 260px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(12, 13, 16, 0.16);
+    text-align: left;
+  }
+  .menu-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .menu-head {
+    align-self: stretch;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .menu-label {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dim-55);
+  }
+  .menu-val {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .entry-menu input[type="range"] {
+    align-self: stretch;
+    margin: 2px 0 0;
+    accent-color: #5b6cff;
+    cursor: pointer;
+  }
+  /* Positions of 1, 5, 10 and 20 on a 1-20 track. */
+  .menu-scale {
+    position: relative;
+    align-self: stretch;
+    height: 12px;
+    font-size: var(--text-2xs);
+    color: var(--dim-55);
+  }
+  .menu-scale span {
+    position: absolute;
+    transform: translateX(-50%);
+  }
+  .menu-scale span:nth-child(1) {
+    left: 0;
+    transform: none;
+  }
+  .menu-scale span:nth-child(2) {
+    left: 21%;
+  }
+  .menu-scale span:nth-child(3) {
+    left: 47.4%;
+  }
+  .menu-scale span:nth-child(4) {
+    right: 0;
+    transform: none;
+  }
+  .menu-note {
+    font-size: var(--text-2xs);
+    color: var(--dim-55);
   }
   .chart-headline-val {
     font-size: var(--text-2lg);

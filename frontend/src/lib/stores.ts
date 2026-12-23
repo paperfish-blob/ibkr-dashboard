@@ -191,6 +191,17 @@ export type EntryLabels = "line" | "axis";
  *  axis ("axis"). */
 export const posEntryLabels = persisted<EntryLabels>("ibkr.pos.entryLabels", "line");
 
+/** How many trading days each buy's entry line runs either side of the
+ *  buy, 1-20 -- the toolbar's ±2d / ±5d / ±10d presets or the menu's
+ *  slider. Read through entryHalfBars() so a bad stored value can't leak. */
+export const posEntryLength = persisted<number>("ibkr.pos.entryLength", 5);
+export const ENTRY_LENGTH_MIN = 1;
+export const ENTRY_LENGTH_MAX = 20;
+export function entryHalfBars(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(ENTRY_LENGTH_MAX, Math.max(ENTRY_LENGTH_MIN, n)) : 5;
+}
+
 export type MonthlyPnlView = "charts" | "table";
 
 /** Layout the Monthly panel (MonthlyPnL.svelte) renders in -- stacked bar

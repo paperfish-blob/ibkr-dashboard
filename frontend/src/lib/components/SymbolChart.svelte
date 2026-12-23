@@ -49,7 +49,7 @@
 
   /** A buy to draw as a short dashed line at its own price. */
   interface EntrySegment {
-    /** "YYYY-MM-DD" of the fill; the line runs ENTRY_HALF_BARS bars either side. */
+    /** "YYYY-MM-DD" of the fill; the line runs entryHalfBars bars either side. */
     date: string;
     price: number;
     /** Short tag for the axis label, e.g. "E1". */
@@ -148,6 +148,9 @@
     /** Where those lines' prices show: written on the end of each line, or
      *  as tags on the price axis. */
     entryLabels?: "line" | "axis";
+    /** How many bars (trading days) each entry line runs either side of
+     *  its buy. */
+    entryHalfBars?: number;
   }
   let {
     history,
@@ -174,9 +177,8 @@
     breadthHeight = 96,
     entrySegments = [],
     entryLabels = "line",
+    entryHalfBars = 5,
   }: Props = $props();
-
-  const ENTRY_HALF_BARS = 5;
 
   // By value, so a fresh but equal array from the parent isn't a rebuild.
   const breadthKey = $derived(breadth.join(","));
@@ -620,7 +622,8 @@
   // scale's fit. Its end ticks and on-line label are an HTML overlay,
   // placed from the chart's coordinates (the library can't draw either).
   const entryKey = $derived(
-    entrySegments.map((e) => `${e.date}|${e.price}|${e.tag}|${e.text}|${e.color}`).join(";") + `#${entryLabels}`,
+    entrySegments.map((e) => `${e.date}|${e.price}|${e.tag}|${e.text}|${e.color}`).join(";") +
+      `#${entryLabels}#${entryHalfBars}`,
   );
   let entrySeries: { chart: IChartApi; series: ISeriesApi<"Line">[] } | null = null;
   let entryResolved: (EntrySegment & { from: string; to: string })[] = [];
@@ -671,6 +674,7 @@
     entryKey;
     const segs = untrack(() => entrySegments);
     const mode = untrack(() => entryLabels);
+    const half = untrack(() => entryHalfBars);
     const bars = untrack(() => history) ?? [];
     if (!chart) return;
     if (entrySeries?.chart === chart) {
@@ -688,8 +692,8 @@
       // The fill's own bar: the first on or after its date.
       let i = bars.findIndex((b) => b.time >= e.date);
       if (i < 0) continue;
-      const i0 = Math.max(0, i - ENTRY_HALF_BARS);
-      const i1 = Math.min(last, i + ENTRY_HALF_BARS);
+      const i0 = Math.max(0, i - half);
+      const i1 = Math.min(last, i + half);
       const line = chart.addLineSeries({
         color: e.color,
         lineWidth: 2,
