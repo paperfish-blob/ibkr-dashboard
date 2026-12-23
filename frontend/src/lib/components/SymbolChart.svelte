@@ -8,7 +8,7 @@
    * onVisibleRangeChange/syncVisibleRange below) was added for the position
    * detail page, which stacks an index chart above the position's own.
    */
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import {
     createChart,
     isBusinessDay,
@@ -277,7 +277,10 @@
 
     chart = createChart(container, {
       width: container.clientWidth,
-      height,
+      // Read untracked: a height change (the resizable side panel switching
+      // layouts) is applied by the ResizeObserver below, not by rebuilding
+      // the chart.
+      height: untrack(() => height),
       layout: {
         background: { color: "#ffffff" },
         textColor: "rgba(12,13,16,0.55)",
@@ -491,7 +494,7 @@
 
     resizeObs = new ResizeObserver(() => {
       if (container && chart) {
-        chart.applyOptions({ width: container.clientWidth });
+        chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
         updateBand();
       }
     });

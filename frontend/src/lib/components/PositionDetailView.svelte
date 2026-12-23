@@ -8,7 +8,8 @@
    * beside the charts, QQQ above the daily chart). `layout="panel"` is the
    * side panel's own two columns: an at-a-glance card and a transactions
    * table on the left, the daily chart and QQQ stacked on the right, zoomed
-   * to the trade with the held days shaded. Below 1100px it stacks.
+   * to the trade with the held days shaded. `columns={1}` (a narrow panel)
+   * stacks it, charts first and a little shorter so they stay in view.
    */
   import SkeletonCard from "./SkeletonCard.svelte";
   import SymbolChart from "./SymbolChart.svelte";
@@ -41,11 +42,15 @@
   interface Props {
     position: Position;
     layout?: "page" | "panel";
+    /** The panel layout's column count -- the side panel picks it from its
+     *  own width. */
+    columns?: 1 | 2;
     /** Sector/industry, fetched here and handed back up for the caller's
      *  own header. */
     companyInfo?: CompanyInfoResult | null;
   }
-  let { position, layout = "page", companyInfo = $bindable(null) }: Props = $props();
+  let { position, layout = "page", columns = 2, companyInfo = $bindable(null) }: Props = $props();
+  const oneCol = $derived(layout === "panel" && columns === 1);
 
   /** Which position this is -- the object itself is replaced on every
    *  positions poll, so identity can't be used to tell "a different
@@ -122,7 +127,8 @@
   // has them.
   function handleTxKeydown(e: KeyboardEvent) {
     if (e.defaultPrevented) return;
-    if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+    // The side panel's resize handle uses Left/Right for its width.
+    if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable], .resize-handle")) return;
     // The side panel keeps Up/Down for stepping between positions, so its
     // orders step with Left/Right instead -- through the table's own
     // on-screen order, starting from the first row when none is selected.
@@ -807,7 +813,7 @@
     </div>
     <SymbolChart
       history={qqqBars}
-      height={panel ? 200 : 130}
+      height={panel ? (oneCol ? 150 : 200) : 130}
       regimeBands
       apsPane={false}
       extendedAlerts={false}
@@ -851,11 +857,11 @@
   </div>
 
   {#if marketDataLoading}
-    <SkeletonCard height={panel ? 340 : 280} rows={0} />
+    <SkeletonCard height={panel ? (oneCol ? 260 : 340) : 280} rows={0} />
   {:else if marketData?.ok}
     <SymbolChart
       history={marketData.bars}
-      height={panel ? 340 : 280}
+      height={panel ? (oneCol ? 260 : 340) : 280}
       tradeMarkers={panel ? panelMarkers : tradeMarkers}
       {focusRange}
       {selectedMarker}
@@ -1145,7 +1151,7 @@
     </div>
   </div>
 {:else}
-  <div class="split">
+  <div class="split" class:one={oneCol}>
     <div class="col">
       <div class="panel glance-panel">{@render glance()}</div>
       <div class="panel">{@render txTable()}</div>
@@ -1190,13 +1196,14 @@
     position: sticky;
     top: 0;
   }
-  @media (max-width: 1100px) {
-    .split {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .col-charts {
-      position: static;
-    }
+  /* One column (a narrow panel): the charts go first, so they stay in view
+     above the trade and its transactions. */
+  .split.one {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .split.one .col-charts {
+    position: static;
+    order: -1;
   }
 
   .panel {

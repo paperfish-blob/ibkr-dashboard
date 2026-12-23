@@ -10,6 +10,11 @@
    * Keys while open: Escape closes, Up/Down step to the previous/next
    * position (left alone while typing in a field or the command palette),
    * Left/Right step through the position's own orders.
+   *
+   * Resizable: drag the left edge (or focus it and use Left/Right), or pick
+   * Narrow / Wide / Full in the bar. Double-click the edge for the default.
+   * The width is remembered (posPanelWidth). Below 1100px the body drops to
+   * one column, charts first.
    */
   import { tick } from "svelte";
   import { fly } from "svelte/transition";
@@ -17,6 +22,7 @@
   import { fmtDay, fmtMoney, fmtPriceLike, num, toneOf } from "$lib/format";
   import { exitSummary, fmtPct, holdText } from "$lib/positionStats";
   import { positionDetailParams, type CompanyInfoResult, type Position } from "$lib/api";
+  import { posPanelWidth } from "$lib/stores";
 
   interface Props {
     position: Position;
@@ -72,6 +78,79 @@
     return parts.join(" · ");
   });
 
+  // ── Width ──────────────────────────────────────────────────────────────
+  const DEFAULT_WIDTH = 1240;
+  const MIN_WIDTH = 560;
+  const TWO_COLUMN_WIDTH = 1100;
+  const SNAP = 16;
+  const KEY_STEP = 40;
+  const PRESETS = [
+    { id: "narrow", label: "Narrow", width: 720 as number | "full", title: "Narrow · 720 px, one column" },
+    { id: "wide", label: "Wide", width: DEFAULT_WIDTH as number | "full", title: "Wide · 1240 px, two columns" },
+    { id: "full", label: "Full", width: "full" as number | "full", title: "Full width" },
+  ];
+
+  let innerWidth = $state(typeof window !== "undefined" ? window.innerWidth : DEFAULT_WIDTH);
+  const panelWidth = $derived(
+    $posPanelWidth === "full" ? innerWidth : Math.min(innerWidth, Math.max(MIN_WIDTH, $posPanelWidth)),
+  );
+  const columns = $derived<1 | 2>(panelWidth >= TWO_COLUMN_WIDTH ? 2 : 1);
+
+  let dragging = $state(false);
+  let readoutUntil = $state(0);
+  let readoutTimer: ReturnType<typeof setTimeout> | undefined;
+  const showReadout = $derived(dragging || readoutUntil > 0);
+  const readout = $derived(
+    `${$posPanelWidth === "full" ? "Full width" : `${panelWidth} px`} · ${columns === 2 ? "two columns" : "one column"}`,
+  );
+
+  function flashReadout() {
+    clearTimeout(readoutTimer);
+    readoutUntil = Date.now();
+    readoutTimer = setTimeout(() => (readoutUntil = 0), 900);
+  }
+  /** A width to store: snapped to a preset when close, "full" at the window's
+   *  edge, never below the minimum. */
+  function toStored(w: number): number | "full" {
+    if (w >= innerWidth - SNAP) return "full";
+    for (const p of PRESETS) if (typeof p.width === "number" && Math.abs(w - p.width) <= SNAP) return p.width;
+    return Math.max(MIN_WIDTH, Math.round(w));
+  }
+  function setWidth(w: number | "full", flash = true) {
+    $posPanelWidth = w;
+    if (flash) flashReadout();
+  }
+
+  function startResize(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    dragging = true;
+  }
+  function moveResize(e: PointerEvent) {
+    if (!dragging) return;
+    // The panel is docked to the right edge, so its width is the distance
+    // from the pointer to that edge.
+    $posPanelWidth = toStored(innerWidth - e.clientX);
+  }
+  function endResize(e: PointerEvent) {
+    if (!dragging) return;
+    dragging = false;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+  }
+  function resizeKey(e: KeyboardEvent) {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = panelWidth + (e.key === "ArrowLeft" ? KEY_STEP : -KEY_STEP);
+      setWidth(next >= innerWidth ? "full" : Math.max(MIN_WIDTH, next));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      setWidth(DEFAULT_WIDTH);
+    }
+  }
+  $effect(() => () => clearTimeout(readoutTimer));
+
   const reduceMotion =
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -121,20 +200,60 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} bind:innerWidth />
 <svelte:document onpointerdown={handleOutsidePointer} />
 
 <aside
   class="side-panel"
+  class:dragging
+  style:width="{panelWidth}px"
   bind:this={panelEl}
   tabindex="-1"
   aria-label="{position.symbol} position details"
   transition:fly={{ x: 48, duration: reduceMotion ? 0 : 180 }}
 >
+  <button
+    class="resize-handle"
+    aria-label="Resize panel: drag, or use the left and right arrow keys. Enter or double-click resets it."
+    title="Drag to resize · double-click to reset"
+    onpointerdown={startResize}
+    onpointermove={moveResize}
+    onpointerup={endResize}
+    onpointercancel={endResize}
+    ondblclick={() => setWidth(DEFAULT_WIDTH)}
+    onkeydown={resizeKey}
+  >
+    <span class="grip" aria-hidden="true"><i></i><i></i><i></i></span>
+  </button>
+  {#if showReadout}
+    <div class="readout" role="status">{readout}</div>
+  {/if}
+
   <div class="bar">
     <span class="counter">
       {#if index >= 0}Position {index + 1} of {count}{:else}Position{/if}
     </span>
+    <div class="bar-right">
+    <div class="widths" role="group" aria-label="Panel width">
+      {#each PRESETS as p (p.id)}
+        <button
+          class="width-btn"
+          class:on={$posPanelWidth === p.width}
+          aria-pressed={$posPanelWidth === p.width}
+          title={p.title}
+          onclick={() => setWidth(p.width)}
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill={p.id === "full" ? "currentColor" : "none"} />
+            {#if p.id !== "full"}
+              <rect x={p.id === "narrow" ? 9.5 : 5} y="2.5" width={p.id === "narrow" ? 5 : 9.5} height="11" rx="1" fill="currentColor" stroke="none" />
+            {/if}
+          </svg>
+          {p.label}
+        </button>
+      {/each}
+    </div>
+    <span class="bar-sep" aria-hidden="true"></span>
     <div class="bar-actions">
       <button class="icon-btn" onclick={() => onStep(-1)} disabled={!canPrev} aria-label="Previous position" title="Previous position (↑)">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10l4-4 4 4" /></svg>
@@ -148,6 +267,7 @@
       <button class="icon-btn" onclick={onClose} aria-label="Close panel" title="Close (Esc)">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
       </button>
+    </div>
     </div>
   </div>
 
@@ -182,10 +302,10 @@
       </div>
     </div>
 
-    <PositionDetailView {position} layout="panel" bind:companyInfo />
+    <PositionDetailView {position} layout="panel" {columns} bind:companyInfo />
   </div>
 
-  <div class="foot">Esc to close · ↑ ↓ to step through positions · ← → to step through orders</div>
+  <div class="foot">Drag the left edge to resize · Esc to close · ↑ ↓ to step through positions · ← → to step through orders</div>
 </aside>
 
 <style>
@@ -196,9 +316,10 @@
     bottom: 0;
     /* Above the sticky page header (50), below the command palette. */
     z-index: 200;
-    /* Wide enough for the trade and transactions beside both charts; below
-       1100px the body stacks into one column (see PositionDetailView). */
-    width: min(1240px, 100vw);
+    /* Width is set inline from posPanelWidth (default 1240px, wide enough
+       for the trade and transactions beside both charts); below 1100px the
+       body stacks into one column (see PositionDetailView). */
+    max-width: 100vw;
     display: flex;
     flex-direction: column;
     background: var(--page);
@@ -225,6 +346,146 @@
   .bar-actions {
     display: flex;
     gap: 2px;
+  }
+  .bar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .bar-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--border-08);
+  }
+  .widths {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-md);
+    background: var(--surface-06);
+  }
+  .width-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 5px;
+    background: none;
+    font: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    color: var(--dim-55);
+    cursor: pointer;
+  }
+  .width-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+  .width-btn:hover {
+    color: var(--text);
+  }
+  .width-btn.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(var(--ink-rgb), 0.16);
+  }
+  .width-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  /* The left edge: a 14px hit area straddling the border, a grip in the
+     middle, and a line that lights up on hover and while dragging. */
+  .resize-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -7px;
+    width: 14px;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 5;
+  }
+  .resize-handle::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 6px;
+    width: 2px;
+    background: transparent;
+    transition: background 0.12s;
+  }
+  .resize-handle:hover::before {
+    background: rgba(91, 108, 255, 0.55);
+  }
+  .dragging .resize-handle::before,
+  .resize-handle:focus-visible::before {
+    background: var(--accent);
+  }
+  .resize-handle:focus-visible {
+    outline: none;
+  }
+  .grip {
+    position: absolute;
+    top: calc(50% - 22px);
+    left: 2px;
+    width: 10px;
+    height: 44px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border-12);
+    box-shadow: 0 1px 3px rgba(var(--ink-rgb), 0.12);
+  }
+  .grip i {
+    width: 2px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--dim-55);
+  }
+  .resize-handle:hover .grip,
+  .dragging .grip,
+  .resize-handle:focus-visible .grip {
+    border-color: var(--accent);
+  }
+  .resize-handle:hover .grip i,
+  .dragging .grip i,
+  .resize-handle:focus-visible .grip i {
+    background: var(--accent);
+  }
+  .readout {
+    position: absolute;
+    top: calc(50% - 15px);
+    left: 16px;
+    z-index: 6;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: var(--ink);
+    color: #fff;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 6px 16px rgba(var(--ink-rgb), 0.25);
+    pointer-events: none;
+  }
+  /* No text selection while dragging the edge across the page. */
+  .side-panel.dragging {
+    user-select: none;
+  }
+  :global(body:has(.side-panel.dragging)) {
+    cursor: col-resize;
+    user-select: none;
   }
   .icon-btn {
     width: 34px;

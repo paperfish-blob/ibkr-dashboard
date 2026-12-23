@@ -179,6 +179,11 @@ export type PosGroupBy = "exit" | "entry";
  *  even if some took days to close. */
 export const posGroupBy = persisted<PosGroupBy>("ibkr.pos.groupBy", "exit");
 
+/** The position side panel's width in px, or "full" for the whole window --
+ *  set by dragging its left edge or its Narrow / Wide / Full buttons, and
+ *  kept for the next position and the next visit. */
+export const posPanelWidth = persisted<number | "full">("ibkr.pos.panelWidth", 1240);
+
 export type MonthlyPnlView = "charts" | "table";
 
 /** Layout the Monthly panel (MonthlyPnL.svelte) renders in -- stacked bar
