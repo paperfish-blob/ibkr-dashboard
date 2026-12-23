@@ -11,6 +11,7 @@
    * to the trade with the held days shaded. `columns={1}` (a narrow panel)
    * stacks it, charts first and a little shorter so they stay in view.
    */
+  import { untrack } from "svelte";
   import SkeletonCard from "./SkeletonCard.svelte";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
@@ -54,6 +55,64 @@
   // Market breadth under the side panel's QQQ chart: % of US stocks above
   // their 50- and 200-day averages.
   const BREADTH_MAS = [50, 200];
+
+  // Two-column panel: the charts column is sticky beside the transactions,
+  // so it has to fit the panel's height or its bottom (the ABV/200 strip)
+  // sits below the fold. Its charts shrink together, down to FIT_MIN_SCALE,
+  // until the whole column fits under the header; past that, the column
+  // scrolls up until its bottom shows and sticks there instead (stickyTop).
+  const FULL = { daily: 340, qqq: 200, strip: 90 };
+  const FIT_MIN_SCALE = 0.6;
+  const FIT_BOTTOM_GAP = 20;
+  let splitEl: HTMLDivElement | undefined = $state();
+  let chartsEl: HTMLDivElement | undefined = $state();
+  let fitScale = $state(1);
+  let stickyTop = $state(0);
+  const fit = $derived(oneCol || layout !== "panel" ? 1 : fitScale);
+  const dailyH = $derived(oneCol ? 260 : Math.round(FULL.daily * fit));
+  const qqqH = $derived(oneCol ? 150 : Math.round(FULL.qqq * fit));
+  const stripH = $derived(oneCol ? 76 : Math.round(FULL.strip * fit));
+
+  function scrollParent(el: HTMLElement): HTMLElement | null {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if (oy === "auto" || oy === "scroll") return p;
+    }
+    return null;
+  }
+
+  $effect(() => {
+    if (layout !== "panel" || oneCol || !splitEl || !chartsEl) {
+      stickyTop = 0;
+      return;
+    }
+    const split = splitEl;
+    const charts = chartsEl;
+    const scroller = scrollParent(split);
+    if (!scroller) return;
+    const measure = () => {
+      // Everything in the column but the resizable chart bodies -- toolbars,
+      // gaps, axes -- is fixed, so it's measured, not guessed.
+      const strips = charts.querySelectorAll(".pane").length;
+      const flexNow = dailyH + (showIndex ? qqqH : 0) + strips * stripH;
+      const flexFull = FULL.daily + (showIndex ? FULL.qqq : 0) + strips * FULL.strip;
+      const overhead = charts.offsetHeight - flexNow;
+      const splitTop =
+        split.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      const avail = scroller.clientHeight - splitTop - FIT_BOTTOM_GAP;
+      const next = Math.min(1, Math.max(FIT_MIN_SCALE, (avail - overhead) / flexFull));
+      if (Math.abs(next - fitScale) > 0.005) fitScale = next;
+      stickyTop = Math.min(0, scroller.clientHeight - charts.offsetHeight - FIT_BOTTOM_GAP);
+    };
+    // Untracked: the heights this sets change the column's size, which the
+    // observer below picks up -- the effect itself only reruns for a new
+    // layout or element.
+    untrack(measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(scroller);
+    ro.observe(charts);
+    return () => ro.disconnect();
+  });
 
   /** Which position this is -- the object itself is replaced on every
    *  positions poll, so identity can't be used to tell "a different
@@ -816,13 +875,13 @@
     </div>
     <SymbolChart
       history={qqqBars}
-      height={panel ? (oneCol ? 150 : 200) : 130}
+      height={panel ? qqqH : 130}
       regimeBands
       apsPane={false}
       extendedAlerts={false}
       showTimeAxis={panel}
       breadth={panel ? BREADTH_MAS : []}
-      breadthHeight={oneCol ? 76 : 90}
+      breadthHeight={stripH}
       bandRange={panel ? heldRange : null}
       bandLabel={null}
       bandOnTop
@@ -866,7 +925,7 @@
   {:else if marketData?.ok}
     <SymbolChart
       history={marketData.bars}
-      height={panel ? (oneCol ? 260 : 340) : 280}
+      height={panel ? dailyH : 280}
       tradeMarkers={panel ? panelMarkers : tradeMarkers}
       {focusRange}
       {selectedMarker}
@@ -1156,12 +1215,12 @@
     </div>
   </div>
 {:else}
-  <div class="split" class:one={oneCol}>
+  <div class="split" class:one={oneCol} bind:this={splitEl}>
     <div class="col">
       <div class="panel glance-panel">{@render glance()}</div>
       <div class="panel">{@render txTable()}</div>
     </div>
-    <div class="col col-charts">
+    <div class="col col-charts" bind:this={chartsEl} style:top="{stickyTop}px">
       <div class="panel">{@render dailyChart(true)}</div>
       {#if showIndex}
         <div class="panel">{@render indexChart(true)}</div>
