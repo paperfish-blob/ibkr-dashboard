@@ -336,7 +336,7 @@ export function parsePnlParam(raw: string | null): PnlFilter | null {
 }
 
 /** The journal filter's "positions with no tags" pick. Never a tag id:
- *  those are always group.slug. */
+ *  those are always "t" and a number. */
 export const UNTAGGED = "untagged";
 
 /**

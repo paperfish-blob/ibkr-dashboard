@@ -80,6 +80,15 @@ export function filterValues(s: PositionFilterStores): Readable<PositionFilterVa
   );
 }
 
+/** The picked tags the journal still has (or [UNTAGGED]) -- a pick kept in
+ *  the browser or a link can name a tag that's gone, or an id from before
+ *  tags were numbered, and that shouldn't hide every position. */
+function knownTags(ids: string[], groups: JournalGroup[] | undefined): string[] {
+  if (ids.includes(UNTAGGED)) return [UNTAGGED];
+  const known = new Set((groups ?? []).flatMap((g) => g.tags.map((t) => t.id)));
+  return ids.filter((id) => known.has(id));
+}
+
 /** A stored tag pick, made safe: tag ids, or just [UNTAGGED]. */
 function journalTags(raw: unknown): string[] {
   const ids = Array.isArray(raw) ? raw.filter((t): t is string => typeof t === "string" && t.length > 0) : [];
@@ -251,10 +260,11 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
 
   // Journal tags: any of the picked tags, or (UNTAGGED) none at all.
   const entryTags = basic.map((p) => journal?.entries[journalKey(p)]?.tags ?? []);
-  const tagsOn = journal !== null && v.journalTags.length > 0;
-  const untaggedOnly = v.journalTags.includes(UNTAGGED);
+  const picked = journal ? knownTags(v.journalTags, journal.groups) : [];
+  const tagsOn = picked.length > 0;
+  const untaggedOnly = picked.includes(UNTAGGED);
   const tagPass = entryTags.map(
-    (tags) => !tagsOn || (untaggedOnly ? tags.length === 0 : tags.some((t) => v.journalTags.includes(t))),
+    (tags) => !tagsOn || (untaggedOnly ? tags.length === 0 : tags.some((t) => picked.includes(t))),
   );
 
   const breadthOn = breadth.ok && !(isAnyBreadth(v.abv50) && isAnyBreadth(v.abv200));
@@ -336,7 +346,11 @@ export function filterControls(
     onCategoriesChange: (next) => s.assetCategories.set(next),
     pnl: { value: v.pnl, values: out.pnlValues, onChange: (next) => s.pnl.set(next) },
     journal: out.journal
-      ? { ...out.journal, value: v.journalTags, onChange: (next) => s.journalTags.set(journalTags(next)) }
+      ? {
+          ...out.journal,
+          value: knownTags(v.journalTags, out.journal.groups),
+          onChange: (next) => s.journalTags.set(journalTags(next)),
+        }
       : undefined,
     breadth: opts.breadthOk
       ? {
@@ -397,8 +411,11 @@ export function filterChips(
   if (v.assetCategories.length)
     chips.push({ key: "cat", label: v.assetCategories.join(", "), remove: () => s.assetCategories.set([]) });
   if (!isAnyPnl(v.pnl)) chips.push({ key: "pnl", label: describePnl(v.pnl), remove: () => s.pnl.set(ANY_PNL) });
-  if (v.journalTags.length)
-    chips.push({ key: "tags", label: describeJournalTags(v.journalTags, groups), remove: () => s.journalTags.set([]) });
+  // Only once the journal has loaded, and only for tags it still has --
+  // the same picks the filter itself applies.
+  const picked = groups ? knownTags(v.journalTags, groups) : [];
+  if (picked.length)
+    chips.push({ key: "tags", label: describeJournalTags(picked, groups), remove: () => s.journalTags.set([]) });
   if (breadthOk)
     for (const ma of [50, 200] as const) {
       const r = ma === 50 ? v.abv50 : v.abv200;

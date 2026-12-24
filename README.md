@@ -281,6 +281,14 @@ kept apart from `.cache/`, so clearing the Flex cache never deletes a note.
 The file doesn't exist until the first save; until then the default tags
 are used.
 
+Tags are numbered `t1`, `t2`, … from a counter kept in the file
+(`next_tag`). A number is never reused, and it isn't built from the tag's
+name or group. So renaming a tag, moving it to another group, or deleting it
+and later adding one with the same name never changes what an old entry
+points at. A file from before this, with ids like `setup.breakout`, is
+converted the first time it's read, and the original is kept beside it as
+`journal.before-tag-ids.json`.
+
 IBKR gives positions no id, so each entry is keyed by symbol, direction,
 and the first entry's date and time. A position keeps its entry when it
 closes, and when the Flex statement is fetched again.

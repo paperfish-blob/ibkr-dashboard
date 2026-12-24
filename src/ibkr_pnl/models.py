@@ -328,8 +328,9 @@ class BreadthStatus(BaseModel):
 
 class JournalTag(BaseModel):
     """One tag a position's journal can carry, e.g. Breakout. `id` is what
-    entries store (group id + "." + a slug of the name), so a later rename
-    keeps every position that already has it."""
+    entries store: "t" and a number from the journal's counter, never
+    reused and never derived from the name or group -- so a tag can be
+    renamed or moved and every position that has it keeps it."""
 
     id: str
     name: str
@@ -360,6 +361,13 @@ class JournalResponse(BaseModel):
 
     groups: list[JournalGroup]
     entries: dict[str, JournalEntry]
+
+
+class JournalFile(JournalResponse):
+    """data/journal.json as stored: what GET /api/journal returns, plus the
+    number the next new tag takes (t<next_tag>)."""
+
+    next_tag: int
 
 
 class JournalEntryRequest(BaseModel):
