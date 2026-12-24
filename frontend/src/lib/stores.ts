@@ -335,6 +335,10 @@ export function parsePnlParam(raw: string | null): PnlFilter | null {
   return isAnyPnl(f) ? null : f;
 }
 
+/** The journal filter's "positions with no tags" pick. Never a tag id:
+ *  those are always group.slug. */
+export const UNTAGGED = "untagged";
+
 /**
  * One page's Filters-popover state (see AdvancedFilters and
  * lib/positionFilters.ts):
@@ -347,6 +351,8 @@ export function parsePnlParam(raw: string | null): PnlFilter | null {
  *   instead, ignored while it's Any.
  * - changeRules: price change before entry, all of which must hold.
  * - pnl: realized P&L -- winners or losers, within a $ range.
+ * - journalTags: journal tag ids, keeping positions with any of them; or
+ *   just [UNTAGGED], keeping those with no tags.
  * Read them through filterValues(), which makes the stored JSON safe.
  */
 export interface PositionFilterStores {
@@ -360,6 +366,7 @@ export interface PositionFilterStores {
   abv200Not: Writable<boolean>;
   changeRules: Writable<ChangeRule[]>;
   pnl: Writable<PnlFilter>;
+  journalTags: Writable<string[]>;
 }
 function positionFilterStores(prefix: string): PositionFilterStores {
   return {
@@ -373,6 +380,7 @@ function positionFilterStores(prefix: string): PositionFilterStores {
     abv200Not: persisted<boolean>(`${prefix}.abv200Not`, false),
     changeRules: persisted<ChangeRule[]>(`${prefix}.changeRules`, []),
     pnl: persisted<PnlFilter>(`${prefix}.pnl`, ANY_PNL),
+    journalTags: persisted<string[]>(`${prefix}.journalTags`, []),
   };
 }
 /** The Positions page's filters. */

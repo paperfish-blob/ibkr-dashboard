@@ -324,3 +324,55 @@ class BreadthStatus(BaseModel):
     tickers: int = 0
     computed_at: datetime | None = None
     error: str = ""
+
+
+class JournalTag(BaseModel):
+    """One tag a position's journal can carry, e.g. Breakout. `id` is what
+    entries store (group id + "." + a slug of the name), so a later rename
+    keeps every position that already has it."""
+
+    id: str
+    name: str
+
+
+class JournalGroup(BaseModel):
+    """A row of tags in the Journal card -- Setup, Mistakes, Plan. `pick`:
+    "one" allows a single tag from the group per position, "any" several."""
+
+    id: str
+    name: str
+    pick: Literal["one", "any"]
+    hint: str = ""
+    tags: list[JournalTag]
+
+
+class JournalEntry(BaseModel):
+    """What one position's journal holds: its tag ids and a free-text note."""
+
+    tags: list[str] = []
+    note: str = ""
+    updated_at: datetime | None = None
+
+
+class JournalResponse(BaseModel):
+    """What GET /api/journal returns. `entries` is keyed by position key --
+    symbol|direction|open date|open time, see the frontend's journalKey."""
+
+    groups: list[JournalGroup]
+    entries: dict[str, JournalEntry]
+
+
+class JournalEntryRequest(BaseModel):
+    """What PUT /api/journal/entry takes. No tags and a blank note deletes
+    the entry."""
+
+    key: str = Field(min_length=1, max_length=200)
+    tags: list[str] = Field(default=[], max_length=50)
+    note: str = Field(default="", max_length=20000)
+
+
+class JournalTagRequest(BaseModel):
+    """What POST /api/journal/tags takes: a new tag for one group."""
+
+    group: str
+    name: str = Field(min_length=1, max_length=40)

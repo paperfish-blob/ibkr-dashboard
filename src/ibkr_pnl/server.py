@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import aggregate, cache, positions as posmod
+from . import aggregate, cache, journal, positions as posmod
 from .config import PROJECT_ROOT, settings
 from .history import HistoryStatus, manager
 from .models import (
@@ -20,6 +20,11 @@ from .models import (
     BreadthStatus,
     CompanyInfoResult,
     FlexResult,
+    JournalEntry,
+    JournalEntryRequest,
+    JournalGroup,
+    JournalResponse,
+    JournalTagRequest,
     MarketDataResult,
     PnLResponse,
     PositionsResponse,
@@ -134,6 +139,31 @@ async def post_price_change(body: PriceChangeRequest):
     if bad:
         raise HTTPException(status_code=422, detail=f"days must be 1-{price_change.MAX_DAYS}, got {bad}")
     return await price_change.changes(body.items, body.days)
+
+
+@app.get("/api/journal", response_model=JournalResponse)
+async def get_journal():
+    """Every journal entry, plus the tag groups -- see journal.py."""
+    return journal.read()
+
+
+@app.put("/api/journal/entry", response_model=JournalEntry | None)
+async def put_journal_entry(body: JournalEntryRequest):
+    """Save one position's tags and note. Returns null when that left it
+    empty, which removes it."""
+    try:
+        return journal.save_entry(body.key, body.tags, body.note)
+    except journal.JournalError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+@app.post("/api/journal/tags", response_model=list[JournalGroup])
+async def post_journal_tag(body: JournalTagRequest):
+    """Add a tag to a group; returns the groups as they now stand."""
+    try:
+        return journal.add_tag(body.group, body.name)
+    except journal.JournalError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
 
 
 @app.get("/api/breadth/status", response_model=BreadthStatus)

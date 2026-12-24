@@ -7,7 +7,7 @@
 <script lang="ts">
   /**
    * One position: a header (symbol, badges, dates, P&L), then an at-a-glance
-   * card and a transactions table on the left, the daily chart and QQQ with
+   * card, a transactions table and the journal on the left, the daily chart and QQQ with
    * its breadth strips stacked on the right, zoomed to the trade with the
    * held days shaded. The single body of both the Positions page's side
    * panel and the /positions/detail page, so both always show the same
@@ -16,6 +16,7 @@
    */
   import { untrack } from "svelte";
   import SkeletonCard from "./SkeletonCard.svelte";
+  import JournalCard from "./JournalCard.svelte";
   import {
     ENTRY_LENGTH_MAX,
     ENTRY_LENGTH_MIN,
@@ -1216,6 +1217,7 @@
   <div class="col">
     <div class="panel glance-panel">{@render glance()}</div>
     <div class="panel">{@render txTable()}</div>
+    <div class="panel"><JournalCard {position} /></div>
   </div>
   <div class="col col-charts" bind:this={chartsEl} style:top="{stickyTop}px">
     <div class="panel">{@render dailyChart()}</div>

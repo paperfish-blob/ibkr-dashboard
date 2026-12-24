@@ -78,7 +78,8 @@
     toneOf,
     EM_DASH,
   } from "$lib/format";
-  import { positionDetailParams, type Position, type PositionLeg } from "$lib/api";
+  import { journalKey, positionDetailParams, type Position, type PositionLeg } from "$lib/api";
+  import { ensureJournal, journal, tagIndex } from "$lib/journal";
   import { posBreadthMode, type BreadthMode, type PosGroupBy } from "$lib/stores";
   import { breadthLookups } from "$lib/breadth";
   import { breadthLevelColor } from "$lib/breadthZones";
@@ -165,12 +166,25 @@
     { label: "Day rows", value: "days" },
   ];
 
-  /** Symbol, Status, Side, Qty + Price/Amount/Comm./Order ID + Realized P&L
-   *  etc., and the two breadth columns when they're shown. */
-  const totalCols = $derived(showBreadth ? 17 : 15);
+  /** Symbol, Journal, Status, Side, Qty + Price/Amount/Comm./Order ID +
+   *  Realized P&L etc., and the two breadth columns when they're shown. */
+  const totalCols = $derived(showBreadth ? 18 : 16);
   /** The day band spans everything left of its count, breadth and total
    *  cells. */
   const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2));
+
+  // The Journal column: each position's tags (at most JOURNAL_CHIPS, then
+  // "+N") and a note icon whose tooltip is the note's start.
+  void ensureJournal();
+  const JOURNAL_CHIPS = 2;
+  const tagsById = $derived(tagIndex($journal?.groups));
+  /** Tags show in the Journal card's order -- Setup's first -- not the
+   *  order they were picked in. */
+  const tagOrder = $derived([...tagsById.keys()]);
+  function notePreview(note: string): string {
+    const flat = note.trim().replace(/\s+/g, " ");
+    return flat.length > 280 ? `${flat.slice(0, 280)}…` : flat;
+  }
 
   /** How many trading days elapsed between one day band and the previous
    *  one -- weekends never count, since the market isn't open then anyway,
@@ -236,6 +250,37 @@
   ];
 </script>
 
+{#snippet journalCell(p: Position)}
+  {@const entry = $journal?.entries[journalKey(p)]}
+  {@const tags = (entry?.tags ?? [])
+    .filter((id) => tagsById.has(id))
+    .sort((x, y) => tagOrder.indexOf(x) - tagOrder.indexOf(y))
+    .map((id) => tagsById.get(id)!)}
+  <td class="jcol">
+    {#if entry}
+      <span class="jcell">
+        {#each tags.slice(0, JOURNAL_CHIPS) as t (t.tag.id)}
+          <span class="jtag {t.group.id}" title="{t.group.name}: {t.tag.name}">{t.tag.name}</span>
+        {/each}
+        {#if tags.length > JOURNAL_CHIPS}
+          <span class="jmore" title={tags.slice(JOURNAL_CHIPS).map((t) => `${t.group.name}: ${t.tag.name}`).join("\n")}
+            >+{tags.length - JOURNAL_CHIPS}</span
+          >
+        {/if}
+        {#if entry.note.trim()}
+          <span class="jnote" title={notePreview(entry.note)} aria-label="Has a note">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+              ><path d="M3 2.5h7l3 3v8H3z" /><path d="M5.5 7h5M5.5 9.5h5M5.5 12h3" /></svg
+            >
+          </span>
+        {/if}
+      </span>
+    {:else}
+      <span class="jnone">{EM_DASH}</span>
+    {/if}
+  </td>
+{/snippet}
+
 {#snippet breadthCell(v: number | null, day: string, onDay: boolean)}
   {@const color = v === null ? null : breadthLevelColor(v)}
   <td
@@ -282,6 +327,7 @@
           <tr>
             <th class="chev-col"></th>
             <th>Symbol</th>
+            <th class="jcol" title="Tags and note from the position's Journal card">Journal</th>
             <th>Status</th>
             <th class="num">Exits #</th>
             <th>Date</th>
@@ -355,6 +401,7 @@
                 </a>
                 <span class="tag">{p.asset_category}</span>
               </td>
+              {@render journalCell(p)}
               <td>
                 <span
                   class="status {status.cls}"
@@ -403,6 +450,7 @@
               {#each numberedLegs(p) as { leg, n } (n)}
                 {@const legAmount = grossAmount(leg.price, leg.quantity, leg.buy_sell)}
                 <tr class="leg-row">
+                  <td></td>
                   <td></td>
                   <td></td>
                   <td></td>
@@ -688,6 +736,50 @@
   .sym-link:hover {
     color: var(--accent);
     text-decoration: underline;
+  }
+  .jcol {
+    max-width: 230px;
+  }
+  .jcell {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 230px;
+    overflow: hidden;
+  }
+  .jtag {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-medium);
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-bg);
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 120px;
+  }
+  .jtag.mistakes {
+    background: var(--dn-bg);
+    color: var(--dn);
+  }
+  .jtag.plan {
+    background: var(--surface-06);
+    color: var(--dim-70);
+  }
+  .jmore {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    color: var(--dim-55);
+    cursor: help;
+  }
+  .jnone {
+    color: var(--dim-35);
+  }
+  .jnote {
+    display: inline-flex;
+    color: var(--dim-55);
+    cursor: help;
   }
   .sym .tag {
     font-size: var(--text-2xs);

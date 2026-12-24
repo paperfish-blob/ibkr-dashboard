@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     # as warm-up for the 200-day average. Covers every reachable IBKR year.
     breadth_start: date = date(2019, 1, 1)
 
+    # --- Journal (tags and notes written on positions) ---
+    # The user's own writing, not a cache: kept out of cache_dir so clearing
+    # the Flex cache never loses a note. Git-ignored -- it stays on this
+    # machine.
+    journal_path: Path = PROJECT_ROOT / "data" / "journal.json"
+
     @property
     def flex_configured(self) -> bool:
         return bool(self.flex_token and self.flex_query_id)

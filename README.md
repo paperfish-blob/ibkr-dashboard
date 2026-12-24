@@ -148,6 +148,7 @@ Flex token is a credential. Restart the server after editing it.
 | `IB_RECONNECT_SECONDS` | `30` | No | Retry interval while Gateway is down |
 | `BREADTH_CLOSE_PATH` | `../trading-dashboard/backend/data/stock_close.parquet` | No | Where the stock-close parquet for the breadth strips is. Only needed if trading-dashboard isn't next to this project; use an absolute path |
 | `BREADTH_START` | `2019-01-01` | No | First date a breadth reading is calculated for. Earlier closes are still read to warm up the 200-day average |
+| `JOURNAL_PATH` | `data/journal.json` | No | Where the journal's tags and notes are saved |
 
 With `FLEX_TOKEN` or `FLEX_QUERY_ID` missing, Flex is treated as not
 configured and only the Gateway figure is available.
@@ -262,6 +263,34 @@ Checked on 2026-12-23 against trading-dashboard's own breadth calculation:
 every one of the 2,003 sessions since 2019 matched exactly, for both ABV/50
 and ABV/200.
 
+## Journal (tags and notes)
+
+Each position's side panel, and its full page, has a **Journal** card under
+Transactions. It has one-click tags for **Setup** (pick one), **Mistakes**
+(pick any) and **Plan** (followed it? Yes / Partly / No), and a free-text
+note. Changes save as you click and type. **+ tag** adds a tag to its
+group, and that tag is offered on every position from then on. The
+Positions table shows each position's tags in a **Journal** column, with a
+note icon whose tooltip is the start of the note. The Filters popover's
+**Journal tags** section keeps positions with any of the picked tags, or
+with no tags at all.
+
+Everything is saved in one file, `data/journal.json`, through this
+project's own API. Git ignores the file, so it stays on this machine. It's
+kept apart from `.cache/`, so clearing the Flex cache never deletes a note.
+The file doesn't exist until the first save; until then the default tags
+are used.
+
+IBKR gives positions no id, so each entry is keyed by symbol, direction,
+and the first entry's date and time. A position keeps its entry when it
+closes, and when the Flex statement is fetched again.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/journal` | the tag groups and every entry |
+| `PUT /api/journal/entry` | save one position's `{key, tags, note}`; no tags and a blank note removes the entry |
+| `POST /api/journal/tags` | add a tag to a group: `{group, name}` |
+
 ## Verifying the numbers
 
 The test that actually matters is a cross-check against IBKR itself:
@@ -309,6 +338,7 @@ src/ibkr_pnl/
   sources/breadth.py  ABV/50 + ABV/200 from trading-dashboard's close parquet
   cache.py            per-year disk cache + failure backoff
   history.py          per-year downloads, one at a time
+  journal.py          journal tags and notes, in data/journal.json
   aggregate.py        merges both sources
   server.py           FastAPI: /api/*, plus serving the frontend build
   static/index.html   fallback dashboard, used when frontend/build is absent
@@ -324,6 +354,7 @@ frontend/
   src/lib/components/             PageHeader, SegToggle, ledger, chart, badges
   src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
+  src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
 ```
 
 ## Notes

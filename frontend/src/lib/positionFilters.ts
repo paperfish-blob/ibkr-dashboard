@@ -1,5 +1,5 @@
 import { derived, type Readable } from "svelte/store";
-import type { IsoDate, Position } from "$lib/api";
+import { journalKey, type IsoDate, type JournalGroup, type JournalResponse, type Position } from "$lib/api";
 import { num } from "$lib/format";
 import type { BreadthLookups } from "$lib/breadth";
 import type { PositionFilterControls } from "$lib/components/AdvancedFilters.svelte";
@@ -26,6 +26,7 @@ import {
   pnlFilter,
   pnlMatches,
   pnlParam,
+  UNTAGGED,
   type BreadthRange,
   type ChangeRule,
   type PnlFilter,
@@ -35,7 +36,7 @@ import {
 
 /**
  * The Filters popover's filters -- date range, side, asset category,
- * realized P&L, breadth at entry, price change before entry -- worked out once for every
+ * realized P&L, journal tags, breadth at entry, price change before entry -- worked out once for every
  * page that has the popover (Positions, Positions Overview's Monthly P&L
  * card). Each page keeps its own stores (posFilters, overviewFilters) and
  * filters its own pool; everything here is shared.
@@ -53,6 +54,7 @@ export interface PositionFilterValues {
   abv200Not: boolean;
   changeRules: ChangeRule[];
   pnl: PnlFilter;
+  journalTags: string[];
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,8 +63,8 @@ const SIDES: PosSide[] = ["all", "long", "short"];
 /** The stores' values, made safe -- they're JSON from localStorage. */
 export function filterValues(s: PositionFilterStores): Readable<PositionFilterValues> {
   return derived(
-    [s.dateFrom, s.dateTo, s.side, s.assetCategories, s.abv50, s.abv200, s.abv50Not, s.abv200Not, s.changeRules, s.pnl],
-    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules, pnl]) => ({
+    [s.dateFrom, s.dateTo, s.side, s.assetCategories, s.abv50, s.abv200, s.abv50Not, s.abv200Not, s.changeRules, s.pnl, s.journalTags],
+    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules, pnl, tags]) => ({
       dateFrom: typeof dateFrom === "string" && DATE.test(dateFrom) ? dateFrom : null,
       dateTo: typeof dateTo === "string" && DATE.test(dateTo) ? dateTo : null,
       side: SIDES.includes(side) ? side : "all",
@@ -73,8 +75,15 @@ export function filterValues(s: PositionFilterStores): Readable<PositionFilterVa
       abv200Not: not200 === true,
       changeRules: changeRules(rules),
       pnl: pnlFilter(pnl),
+      journalTags: journalTags(tags),
     }),
   );
+}
+
+/** A stored tag pick, made safe: tag ids, or just [UNTAGGED]. */
+function journalTags(raw: unknown): string[] {
+  const ids = Array.isArray(raw) ? raw.filter((t): t is string => typeof t === "string" && t.length > 0) : [];
+  return ids.includes(UNTAGGED) ? [UNTAGGED] : [...new Set(ids)];
 }
 
 export function setBreadth(s: PositionFilterStores, ma: 50 | 200, r: BreadthRange, not: boolean): void {
@@ -91,6 +100,7 @@ export function clearFilters(s: PositionFilterStores): void {
   setBreadth(s, 200, ANY_BREADTH, false);
   s.changeRules.set([]);
   s.pnl.set(ANY_PNL);
+  s.journalTags.set([]);
 }
 
 // ── Page links ────────────────────────────────────────────────────────────
@@ -104,6 +114,7 @@ export function filterParams(v: PositionFilterValues): string[] {
   if (v.side !== "all") parts.push(`side=${v.side}`);
   if (v.assetCategories.length) parts.push(`assetCat=${v.assetCategories.join(",")}`);
   if (!isAnyPnl(v.pnl)) parts.push(`pnl=${pnlParam(v.pnl)}`);
+  if (v.journalTags.length) parts.push(`tags=${v.journalTags.join(",")}`);
   if (!isAnyBreadth(v.abv50)) parts.push(`abv50=${breadthParam(v.abv50, v.abv50Not)}`);
   if (!isAnyBreadth(v.abv200)) parts.push(`abv200=${breadthParam(v.abv200, v.abv200Not)}`);
   const chg = changeParam(v.changeRules);
@@ -123,6 +134,8 @@ export function applyFilterParams(qs: URLSearchParams, s: PositionFilterStores):
   if (cats) s.assetCategories.set(cats.split(",").filter(Boolean));
   const pnl = parsePnlParam(qs.get("pnl"));
   if (pnl) s.pnl.set(pnl);
+  const tags = qs.get("tags");
+  if (tags) s.journalTags.set(journalTags(tags.split(",")));
   for (const ma of [50, 200] as const) {
     const f = parseBreadthParam(qs.get(`abv${ma}`));
     if (f) setBreadth(s, ma, f.range, f.not);
@@ -185,6 +198,8 @@ export interface FilterContext {
   dateOf: (p: Position) => string | null;
   breadth: BreadthLookups;
   changes: PriceChanges;
+  /** Null until it loads -- the tag filter waits for it, like breadth. */
+  journal: JournalResponse | null;
 }
 
 export interface FilterOutcome {
@@ -205,6 +220,10 @@ export interface FilterOutcome {
   /** The realized P&L (null: nothing realized) of each position the other
    *  filters keep -- the P&L section's histogram. */
   pnlValues: (number | null)[];
+  /** For the journal section, over the positions the other filters keep:
+   *  how many carry each tag, and how many carry none. Null until the
+   *  journal loads. */
+  journal: { groups: JournalGroup[]; counts: Map<string, number>; untagged: number } | null;
 }
 
 /**
@@ -215,7 +234,7 @@ export interface FilterOutcome {
  * any rule that's set.
  */
 export function applyPositionFilters(pool: Position[], v: PositionFilterValues, ctx: FilterContext): FilterOutcome {
-  const { dateOf, breadth, changes } = ctx;
+  const { dateOf, breadth, changes, journal } = ctx;
   const dated = v.dateFrom || v.dateTo;
   const basic = pool.filter((p) => {
     if (dated) {
@@ -229,6 +248,14 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
   // Realized P&L: null while an open position has realized nothing yet.
   const realized = basic.map((p) => (p.realized_pnl === null ? null : num(p.realized_pnl)));
   const pnlPass = realized.map((r) => pnlMatches(r, v.pnl));
+
+  // Journal tags: any of the picked tags, or (UNTAGGED) none at all.
+  const entryTags = basic.map((p) => journal?.entries[journalKey(p)]?.tags ?? []);
+  const tagsOn = journal !== null && v.journalTags.length > 0;
+  const untaggedOnly = v.journalTags.includes(UNTAGGED);
+  const tagPass = entryTags.map(
+    (tags) => !tagsOn || (untaggedOnly ? tags.length === 0 : tags.some((t) => v.journalTags.includes(t))),
+  );
 
   const breadthOn = breadth.ok && !(isAnyBreadth(v.abv50) && isAnyBreadth(v.abv200));
   const breadthAll = breadth.ok
@@ -253,24 +280,36 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
   const rulesHold = (i: number, skip = -1) => changePass[i].every((ok, k) => k === skip || ok);
   const pnl = realized.map((r) => r ?? 0);
   // Each section's bars show what the others keep: P&L's skip the P&L
-  // filter, breadth's the breadth filter, each rule's that rule.
-  const forBreadth = (_: unknown, i: number) => pnlPass[i] && rulesHold(i);
-  const forRule = (k: number) => (_: unknown, i: number) => pnlPass[i] && breadthPass[i] && rulesHold(i, k);
+  // filter, breadth's the breadth filter, each rule's that rule, and the
+  // tag counts the tag filter.
+  const forBreadth = (_: unknown, i: number) => pnlPass[i] && tagPass[i] && rulesHold(i);
+  const forRule = (k: number) => (_: unknown, i: number) =>
+    pnlPass[i] && tagPass[i] && breadthPass[i] && rulesHold(i, k);
+  const forTags = (i: number) => pnlPass[i] && breadthPass[i] && rulesHold(i);
+  const counts = new Map<string, number>();
+  let untagged = 0;
+  entryTags.forEach((tags, i) => {
+    if (!forTags(i)) return;
+    if (!tags.length) untagged += 1;
+    for (const t of tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+  });
 
   return {
-    filtered: basic.filter((_, i) => pnlPass[i] && breadthPass[i] && rulesHold(i)),
+    filtered: basic.filter((_, i) => pnlPass[i] && tagPass[i] && breadthPass[i] && rulesHold(i)),
     active:
       !!dated ||
       v.side !== "all" ||
       v.assetCategories.length > 0 ||
       !isAnyPnl(v.pnl) ||
+      tagsOn ||
       breadthOn ||
       rules.some(isChangeRuleOn),
     breadthValues: breadthAll.filter(forBreadth),
     breadthPnl: breadth.ok ? pnl.filter(forBreadth) : [],
     changeValues: rules.map((_, k) => changeAll.filter(forRule(k)).map((vs) => vs[k])),
     changePnl: rules.map((_, k) => pnl.filter(forRule(k))),
-    pnlValues: realized.filter((_, i) => breadthPass[i] && rulesHold(i)),
+    pnlValues: realized.filter((_, i) => tagPass[i] && breadthPass[i] && rulesHold(i)),
+    journal: journal ? { groups: journal.groups, counts, untagged } : null,
   };
 }
 
@@ -296,6 +335,9 @@ export function filterControls(
     activeCategories: v.assetCategories,
     onCategoriesChange: (next) => s.assetCategories.set(next),
     pnl: { value: v.pnl, values: out.pnlValues, onChange: (next) => s.pnl.set(next) },
+    journal: out.journal
+      ? { ...out.journal, value: v.journalTags, onChange: (next) => s.journalTags.set(journalTags(next)) }
+      : undefined,
     breadth: opts.breadthOk
       ? {
           values: out.breadthValues,
@@ -326,8 +368,21 @@ export interface FilterChip {
 const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 const shortDate = (d: string) => SHORT_DATE.format(new Date(`${d}T00:00:00`));
 
-/** One removable chip per set filter, each price-change rule its own. */
-export function filterChips(s: PositionFilterStores, v: PositionFilterValues, breadthOk: boolean): FilterChip[] {
+/** The chip for a tag pick: "Untagged", or the tags' names. */
+export function describeJournalTags(ids: string[], groups: JournalGroup[] | undefined): string {
+  if (ids.includes(UNTAGGED)) return "Untagged";
+  const names = new Map((groups ?? []).flatMap((g) => g.tags.map((t) => [t.id, t.name] as const)));
+  return ids.map((id) => names.get(id) ?? id).join(" or ");
+}
+
+/** One removable chip per set filter, each price-change rule its own.
+ *  `groups` names the journal tags (ids until the journal loads). */
+export function filterChips(
+  s: PositionFilterStores,
+  v: PositionFilterValues,
+  breadthOk: boolean,
+  groups?: JournalGroup[],
+): FilterChip[] {
   const chips: FilterChip[] = [];
   if (v.dateFrom || v.dateTo) {
     const label =
@@ -342,6 +397,8 @@ export function filterChips(s: PositionFilterStores, v: PositionFilterValues, br
   if (v.assetCategories.length)
     chips.push({ key: "cat", label: v.assetCategories.join(", "), remove: () => s.assetCategories.set([]) });
   if (!isAnyPnl(v.pnl)) chips.push({ key: "pnl", label: describePnl(v.pnl), remove: () => s.pnl.set(ANY_PNL) });
+  if (v.journalTags.length)
+    chips.push({ key: "tags", label: describeJournalTags(v.journalTags, groups), remove: () => s.journalTags.set([]) });
   if (breadthOk)
     for (const ma of [50, 200] as const) {
       const r = ma === 50 ? v.abv50 : v.abv200;

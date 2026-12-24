@@ -315,10 +315,55 @@ export interface PriceChangeResponse {
   error: string;
 }
 
+/** A tag a position's journal can carry. Entries store `id`, so a rename
+ *  keeps the positions that already have it. */
+export interface JournalTag {
+  id: string;
+  name: string;
+}
+
+/** A row of tags in the Journal card -- Setup, Mistakes, Plan. `pick`:
+ *  "one" allows a single tag of the group per position, "any" several. */
+export interface JournalGroup {
+  id: string;
+  name: string;
+  pick: "one" | "any";
+  hint: string;
+  tags: JournalTag[];
+}
+
+export interface JournalEntry {
+  tags: string[];
+  note: string;
+  updated_at: IsoDateTime | null;
+}
+
+/** What GET /api/journal returns. `entries` is keyed by journalKey. */
+export interface JournalResponse {
+  groups: JournalGroup[];
+  entries: Record<string, JournalEntry>;
+}
+
+/** The key a position's journal entry is kept under: what stays the same
+ *  for its whole life -- unlike its exit date, which moves while it's open. */
+export function journalKey(p: Position): string {
+  return [p.symbol, p.direction, p.open_date ?? "", p.open_time].join("|");
+}
+
 const BASE = "";
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${path}`);
+  return res.json() as Promise<T>;
+}
+
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${path}`);
   return res.json() as Promise<T>;
 }
@@ -357,6 +402,12 @@ export const api = {
     get<BreadthHistoryResponse>(`/api/breadth/history?ma=${ma}`),
   priceChange: (days: number[], items: { symbol: string; date: IsoDate }[]): Promise<PriceChangeResponse> =>
     post<PriceChangeResponse>("/api/price-change", { days, items }),
+  journal: (): Promise<JournalResponse> => get<JournalResponse>("/api/journal"),
+  /** Null back means that left the entry empty, and it was removed. */
+  saveJournalEntry: (key: string, tags: string[], note: string): Promise<JournalEntry | null> =>
+    put<JournalEntry | null>("/api/journal/entry", { key, tags, note }),
+  addJournalTag: (group: string, name: string): Promise<JournalGroup[]> =>
+    post<JournalGroup[]>("/api/journal/tags", { group, name }),
   /** `started` is false when a download is already running -- only one runs
    *  at a time, and the message says which year holds the slot. */
   downloadYear: (year: number): Promise<{ started: boolean; message: string }> =>

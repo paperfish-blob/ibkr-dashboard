@@ -14,6 +14,7 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { page } from "$app/state";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import { ensureJournal, journal } from "$lib/journal";
   import SegToggle from "$lib/components/SegToggle.svelte";
   import PositionHeadlineStat from "$lib/components/PositionHeadlineStat.svelte";
   import CumulativeChart from "$lib/components/CumulativeChart.svelte";
@@ -271,6 +272,8 @@
 
   /** The positions the card buckets: closed, with the date it groups by. */
   const cardPool = $derived(($positions?.positions ?? []).filter((p) => !p.is_open && dateOf(p)));
+  // The journal, for the Filters popover's tags section.
+  void ensureJournal();
   $effect(() => loadPriceChanges(cardPool, $cardFilterValues.changeRules));
   $effect(() => keepDatesInPeriod(overviewFilters, $cardFilterValues, $period));
   const cardFilter = $derived(
@@ -278,6 +281,7 @@
       dateOf,
       breadth: $breadthLookups,
       changes: $priceChanges,
+      journal: $journal,
     }),
   );
   /** The card's positions once a filter is set, or null while none is. */
@@ -421,7 +425,7 @@
         {#snippet banner({ flips })}
           {#if inRangePositions}
             <FilterChips
-              chips={filterChips(overviewFilters, $cardFilterValues, $breadthLookups.ok)}
+              chips={filterChips(overviewFilters, $cardFilterValues, $breadthLookups.ok, $journal?.groups)}
               matched={inRangePositions.length}
               total={cardPool.length}
               {flips}

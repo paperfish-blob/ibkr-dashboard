@@ -112,6 +112,9 @@
     function onCapture(e: KeyboardEvent) {
       if (e.key === "/") {
         if (open) return; // already open -- let the input receive it normally
+        // Typing a "/" in a box elsewhere -- a journal note, a filter's
+        // number -- is just a character.
+        if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
         e.preventDefault();
         e.stopPropagation();
         openPalette();

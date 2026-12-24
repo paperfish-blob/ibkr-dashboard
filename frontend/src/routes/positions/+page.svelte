@@ -4,6 +4,7 @@
   import { goto, afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import PageHeader from "$lib/components/PageHeader.svelte";
+  import { ensureJournal, journal } from "$lib/journal";
   import SegToggle from "$lib/components/SegToggle.svelte";
   import SymbolFilter from "$lib/components/SymbolFilter.svelte";
   import AdvancedFilters from "$lib/components/AdvancedFilters.svelte";
@@ -243,12 +244,15 @@
       return !$posCarryInOnly || p.is_carry_in;
     });
   });
+  // The journal, for the Filters popover's tags section.
+  void ensureJournal();
   $effect(() => loadPriceChanges($positions?.positions ?? [], $posFilterValues.changeRules));
   const filterOutcome = $derived(
     applyPositionFilters(pagePool, $posFilterValues, {
       dateOf: groupDate,
       breadth: $breadthLookups,
       changes: $priceChanges,
+      journal: $journal,
     }),
   );
   const filtered = $derived(filterOutcome.filtered);

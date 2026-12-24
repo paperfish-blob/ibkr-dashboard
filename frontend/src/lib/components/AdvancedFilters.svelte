@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { BreadthRange, ChangeRule, PnlFilter, PosSide } from "$lib/stores";
+  import type { JournalGroup } from "$lib/api";
 
   /** The breadth-at-entry section's data -- left out when the breadth
    *  series can't be loaded, which hides the section. */
@@ -40,6 +41,19 @@
     onChange: (next: PnlFilter) => void;
   }
 
+  /** The journal tags section's data (see JournalTagFilter) -- left out
+   *  until the journal loads. */
+  export interface JournalFilterProps {
+    groups: JournalGroup[];
+    /** Picked tag ids, or just UNTAGGED. */
+    value: string[];
+    /** Tag id -> how many positions the other filters leave carry it. */
+    counts: Map<string, number>;
+    /** How many of those carry no tag. */
+    untagged: number;
+    onChange: (next: string[]) => void;
+  }
+
   /** The filters themselves -- what lib/positionFilters' filterControls
    *  builds from a page's stores. */
   export interface PositionFilterControls {
@@ -51,6 +65,7 @@
     activeCategories: string[];
     onCategoriesChange: (next: string[]) => void;
     pnl?: PnlFilterProps;
+    journal?: JournalFilterProps;
     breadth?: BreadthFilterProps;
     priceChange?: PriceChangeFilterProps;
   }
@@ -59,7 +74,8 @@
 <script lang="ts">
   /**
    * Consolidated "Filters" popover -- date range, side (long/short), asset
-   * category, realized P&L (see RealizedPnlFilter), breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
+   * category, realized P&L (see RealizedPnlFilter), journal tags (see
+   * JournalTagFilter), breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
    * and price change before entry (see PriceChangeFilter) together behind
    * one pill with a count badge, rather than each as its own control. Used
    * by the Positions page's toolbar and Positions Overview's Monthly P&L
@@ -73,6 +89,7 @@
   import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
   import PriceChangeFilter from "./PriceChangeFilter.svelte";
   import RealizedPnlFilter from "./RealizedPnlFilter.svelte";
+  import JournalTagFilter from "./JournalTagFilter.svelte";
 
 
   interface Props extends PositionFilterControls {
@@ -95,6 +112,7 @@
     onCategoriesChange,
     matchCount,
     pnl,
+    journal,
     breadth,
     priceChange,
   }: Props = $props();
@@ -105,6 +123,7 @@
   const activeCount = $derived(
     (dateFrom || dateTo ? 1 : 0) + (side !== "all" ? 1 : 0) + (activeCategories.length > 0 ? 1 : 0) +
       (pnl && !isAnyPnl(pnl.value) ? 1 : 0) +
+      (journal && journal.value.length > 0 ? 1 : 0) +
       (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0) +
       (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0),
   );
@@ -142,6 +161,7 @@
     onSideChange("all");
     onCategoriesChange([]);
     pnl?.onChange(ANY_PNL);
+    journal?.onChange([]);
     breadth?.onChange(50, ANY_BREADTH, false);
     breadth?.onChange(200, ANY_BREADTH, false);
     priceChange?.onChange([]);
@@ -209,6 +229,23 @@
     };
   });
 </script>
+
+<!-- Under breadth (the shorter column) when it's shown, else under the
+     basics. -->
+{#snippet journalSection()}
+  {#if journal}
+    <div class="sec">
+      <div class="sec-label">Journal tags <span class="sec-hint">from each position's Journal card</span></div>
+      <JournalTagFilter
+        groups={journal.groups}
+        value={journal.value}
+        counts={journal.counts}
+        untagged={journal.untagged}
+        onChange={journal.onChange}
+      />
+    </div>
+  {/if}
+{/snippet}
 
 <div class="anchor" bind:this={container}>
   <button class="pill" class:active={activeCount > 0} onclick={() => (open = !open)}>
@@ -283,6 +320,8 @@
         </div>
       {/if}
 
+      {#if !breadth}{@render journalSection()}{/if}
+
       </div>
 
       {#if breadth}
@@ -310,6 +349,7 @@
             />
           </div>
         </div>
+        {@render journalSection()}
         </div>
       {/if}
 
