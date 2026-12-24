@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { BreadthRange, ChangeRule, PosSide } from "$lib/stores";
+  import type { BreadthRange, ChangeRule, PnlFilter, PosSide } from "$lib/stores";
 
   /** The breadth-at-entry section's data -- left out when the breadth
    *  series can't be loaded, which hides the section. */
@@ -31,6 +31,15 @@
     error?: string;
   }
 
+  /** The realized P&L section's data (see RealizedPnlFilter). */
+  export interface PnlFilterProps {
+    value: PnlFilter;
+    /** The realized P&L (null: nothing realized) of each position the
+     *  other filters leave. */
+    values: (number | null)[];
+    onChange: (next: PnlFilter) => void;
+  }
+
   /** The filters themselves -- what lib/positionFilters' filterControls
    *  builds from a page's stores. */
   export interface PositionFilterControls {
@@ -41,6 +50,7 @@
     onSideChange: (side: PosSide) => void;
     activeCategories: string[];
     onCategoriesChange: (next: string[]) => void;
+    pnl?: PnlFilterProps;
     breadth?: BreadthFilterProps;
     priceChange?: PriceChangeFilterProps;
   }
@@ -49,7 +59,7 @@
 <script lang="ts">
   /**
    * Consolidated "Filters" popover -- date range, side (long/short), asset
-   * category, breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
+   * category, realized P&L (see RealizedPnlFilter), breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
    * and price change before entry (see PriceChangeFilter) together behind
    * one pill with a count badge, rather than each as its own control. Used
    * by the Positions page's toolbar and Positions Overview's Monthly P&L
@@ -59,9 +69,10 @@
    * a date range, so "which dates" has exactly one home: this popover's
    * own date range section.
    */
-  import { ANY_BREADTH, isAnyBreadth, isChangeRuleOn } from "$lib/stores";
+  import { ANY_BREADTH, ANY_PNL, isAnyBreadth, isAnyPnl, isChangeRuleOn } from "$lib/stores";
   import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
   import PriceChangeFilter from "./PriceChangeFilter.svelte";
+  import RealizedPnlFilter from "./RealizedPnlFilter.svelte";
 
 
   interface Props extends PositionFilterControls {
@@ -83,6 +94,7 @@
     activeCategories,
     onCategoriesChange,
     matchCount,
+    pnl,
     breadth,
     priceChange,
   }: Props = $props();
@@ -92,6 +104,7 @@
 
   const activeCount = $derived(
     (dateFrom || dateTo ? 1 : 0) + (side !== "all" ? 1 : 0) + (activeCategories.length > 0 ? 1 : 0) +
+      (pnl && !isAnyPnl(pnl.value) ? 1 : 0) +
       (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0) +
       (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0),
   );
@@ -128,6 +141,7 @@
     onDateChange(null, null);
     onSideChange("all");
     onCategoriesChange([]);
+    pnl?.onChange(ANY_PNL);
     breadth?.onChange(50, ANY_BREADTH, false);
     breadth?.onChange(200, ANY_BREADTH, false);
     priceChange?.onChange([]);
@@ -259,6 +273,13 @@
               </button>
             {/each}
           </div>
+        </div>
+      {/if}
+
+      {#if pnl}
+        <div class="sec">
+          <div class="sec-label">Realized P&amp;L</div>
+          <RealizedPnlFilter value={pnl.value} values={pnl.values} onChange={pnl.onChange} />
         </div>
       {/if}
 

@@ -6,6 +6,7 @@ import type { PositionFilterControls } from "$lib/components/AdvancedFilters.sve
 import { changeKey, ensurePriceChanges, type PriceChanges } from "$lib/priceChange";
 import {
   ANY_BREADTH,
+  ANY_PNL,
   NEW_CHANGE_RULE,
   breadthMatches,
   breadthParam,
@@ -15,19 +16,26 @@ import {
   changeRules,
   describeBreadth,
   describeChange,
+  describePnl,
   isAnyBreadth,
+  isAnyPnl,
   isChangeRuleOn,
   parseBreadthParam,
   parseChangeParam,
+  parsePnlParam,
+  pnlFilter,
+  pnlMatches,
+  pnlParam,
   type BreadthRange,
   type ChangeRule,
+  type PnlFilter,
   type PositionFilterStores,
   type PosSide,
 } from "$lib/stores";
 
 /**
  * The Filters popover's filters -- date range, side, asset category,
- * breadth at entry, price change before entry -- worked out once for every
+ * realized P&L, breadth at entry, price change before entry -- worked out once for every
  * page that has the popover (Positions, Positions Overview's Monthly P&L
  * card). Each page keeps its own stores (posFilters, overviewFilters) and
  * filters its own pool; everything here is shared.
@@ -44,6 +52,7 @@ export interface PositionFilterValues {
   abv50Not: boolean;
   abv200Not: boolean;
   changeRules: ChangeRule[];
+  pnl: PnlFilter;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -52,8 +61,8 @@ const SIDES: PosSide[] = ["all", "long", "short"];
 /** The stores' values, made safe -- they're JSON from localStorage. */
 export function filterValues(s: PositionFilterStores): Readable<PositionFilterValues> {
   return derived(
-    [s.dateFrom, s.dateTo, s.side, s.assetCategories, s.abv50, s.abv200, s.abv50Not, s.abv200Not, s.changeRules],
-    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules]) => ({
+    [s.dateFrom, s.dateTo, s.side, s.assetCategories, s.abv50, s.abv200, s.abv50Not, s.abv200Not, s.changeRules, s.pnl],
+    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules, pnl]) => ({
       dateFrom: typeof dateFrom === "string" && DATE.test(dateFrom) ? dateFrom : null,
       dateTo: typeof dateTo === "string" && DATE.test(dateTo) ? dateTo : null,
       side: SIDES.includes(side) ? side : "all",
@@ -63,6 +72,7 @@ export function filterValues(s: PositionFilterStores): Readable<PositionFilterVa
       abv50Not: not50 === true,
       abv200Not: not200 === true,
       changeRules: changeRules(rules),
+      pnl: pnlFilter(pnl),
     }),
   );
 }
@@ -80,6 +90,7 @@ export function clearFilters(s: PositionFilterStores): void {
   setBreadth(s, 50, ANY_BREADTH, false);
   setBreadth(s, 200, ANY_BREADTH, false);
   s.changeRules.set([]);
+  s.pnl.set(ANY_PNL);
 }
 
 // ── Page links ────────────────────────────────────────────────────────────
@@ -92,6 +103,7 @@ export function filterParams(v: PositionFilterValues): string[] {
   if (v.dateTo) parts.push(`dateTo=${v.dateTo}`);
   if (v.side !== "all") parts.push(`side=${v.side}`);
   if (v.assetCategories.length) parts.push(`assetCat=${v.assetCategories.join(",")}`);
+  if (!isAnyPnl(v.pnl)) parts.push(`pnl=${pnlParam(v.pnl)}`);
   if (!isAnyBreadth(v.abv50)) parts.push(`abv50=${breadthParam(v.abv50, v.abv50Not)}`);
   if (!isAnyBreadth(v.abv200)) parts.push(`abv200=${breadthParam(v.abv200, v.abv200Not)}`);
   const chg = changeParam(v.changeRules);
@@ -109,6 +121,8 @@ export function applyFilterParams(qs: URLSearchParams, s: PositionFilterStores):
   if (side && SIDES.includes(side)) s.side.set(side);
   const cats = qs.get("assetCat");
   if (cats) s.assetCategories.set(cats.split(",").filter(Boolean));
+  const pnl = parsePnlParam(qs.get("pnl"));
+  if (pnl) s.pnl.set(pnl);
   for (const ma of [50, 200] as const) {
     const f = parseBreadthParam(qs.get(`abv${ma}`));
     if (f) setBreadth(s, ma, f.range, f.not);
@@ -188,6 +202,9 @@ export interface FilterOutcome {
   changeValues: (number | null | undefined)[][];
   /** Those positions' realized P&L, alongside changeValues. */
   changePnl: number[][];
+  /** The realized P&L (null: nothing realized) of each position the other
+   *  filters keep -- the P&L section's histogram. */
+  pnlValues: (number | null)[];
 }
 
 /**
@@ -208,6 +225,10 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
     if (v.side !== "all" && p.direction !== v.side) return false;
     return !v.assetCategories.length || v.assetCategories.includes(p.asset_category);
   });
+
+  // Realized P&L: null while an open position has realized nothing yet.
+  const realized = basic.map((p) => (p.realized_pnl === null ? null : num(p.realized_pnl)));
+  const pnlPass = realized.map((r) => pnlMatches(r, v.pnl));
 
   const breadthOn = breadth.ok && !(isAnyBreadth(v.abv50) && isAnyBreadth(v.abv200));
   const breadthAll = breadth.ok
@@ -230,18 +251,26 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
   );
   /** Every rule but `skip` holds (-1: every rule). */
   const rulesHold = (i: number, skip = -1) => changePass[i].every((ok, k) => k === skip || ok);
-  const pnl = basic.map((p) => num(p.realized_pnl));
-  const forRule = (k: number) => (_: unknown, i: number) => breadthPass[i] && rulesHold(i, k);
+  const pnl = realized.map((r) => r ?? 0);
+  // Each section's bars show what the others keep: P&L's skip the P&L
+  // filter, breadth's the breadth filter, each rule's that rule.
+  const forBreadth = (_: unknown, i: number) => pnlPass[i] && rulesHold(i);
+  const forRule = (k: number) => (_: unknown, i: number) => pnlPass[i] && breadthPass[i] && rulesHold(i, k);
 
   return {
-    filtered: basic.filter((_, i) => breadthPass[i] && rulesHold(i)),
-    active: !!dated || v.side !== "all" || v.assetCategories.length > 0 || breadthOn || rules.some(isChangeRuleOn),
-    // Each section's bars show what the others keep: breadth's skip the
-    // breadth filter, each rule's skip that rule.
-    breadthValues: breadthAll.filter((_, i) => rulesHold(i)),
-    breadthPnl: breadth.ok ? pnl.filter((_, i) => rulesHold(i)) : [],
+    filtered: basic.filter((_, i) => pnlPass[i] && breadthPass[i] && rulesHold(i)),
+    active:
+      !!dated ||
+      v.side !== "all" ||
+      v.assetCategories.length > 0 ||
+      !isAnyPnl(v.pnl) ||
+      breadthOn ||
+      rules.some(isChangeRuleOn),
+    breadthValues: breadthAll.filter(forBreadth),
+    breadthPnl: breadth.ok ? pnl.filter(forBreadth) : [],
     changeValues: rules.map((_, k) => changeAll.filter(forRule(k)).map((vs) => vs[k])),
     changePnl: rules.map((_, k) => pnl.filter(forRule(k))),
+    pnlValues: realized.filter((_, i) => breadthPass[i] && rulesHold(i)),
   };
 }
 
@@ -266,6 +295,7 @@ export function filterControls(
     onSideChange: (side) => s.side.set(side),
     activeCategories: v.assetCategories,
     onCategoriesChange: (next) => s.assetCategories.set(next),
+    pnl: { value: v.pnl, values: out.pnlValues, onChange: (next) => s.pnl.set(next) },
     breadth: opts.breadthOk
       ? {
           values: out.breadthValues,
@@ -311,6 +341,7 @@ export function filterChips(s: PositionFilterStores, v: PositionFilterValues, br
   if (v.side !== "all") chips.push({ key: "side", label: v.side === "long" ? "Long only" : "Short only", remove: () => s.side.set("all") });
   if (v.assetCategories.length)
     chips.push({ key: "cat", label: v.assetCategories.join(", "), remove: () => s.assetCategories.set([]) });
+  if (!isAnyPnl(v.pnl)) chips.push({ key: "pnl", label: describePnl(v.pnl), remove: () => s.pnl.set(ANY_PNL) });
   if (breadthOk)
     for (const ma of [50, 200] as const) {
       const r = ma === 50 ? v.abv50 : v.abv200;

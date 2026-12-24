@@ -279,6 +279,62 @@ export function parseChangeParam(raw: string | null): ChangeRule[] {
   ).filter(isChangeRuleOn);
 }
 
+/** Realized P&L filter: winners (> $0), losers (< $0) or all, within an
+ *  optional $ range (both ends inclusive; null is an open end). */
+export type PnlOutcome = "all" | "win" | "loss";
+export interface PnlFilter {
+  outcome: PnlOutcome;
+  min: number | null;
+  max: number | null;
+}
+export const ANY_PNL: PnlFilter = { outcome: "all", min: null, max: null };
+
+const PNL_OUTCOMES: PnlOutcome[] = ["all", "win", "loss"];
+/** A stored or linked P&L filter made safe to use: low end first. */
+export function pnlFilter(raw: unknown): PnlFilter {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const end = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  let min = end(r.min);
+  let max = end(r.max);
+  if (min !== null && max !== null && min > max) [min, max] = [max, min];
+  return { outcome: PNL_OUTCOMES.includes(r.outcome as PnlOutcome) ? (r.outcome as PnlOutcome) : "all", min, max };
+}
+export function isAnyPnl(f: PnlFilter): boolean {
+  return f.outcome === "all" && f.min === null && f.max === null;
+}
+/** Whether a realized P&L passes. Nothing realized never passes a set filter. */
+export function pnlMatches(v: number | null | undefined, f: PnlFilter): boolean {
+  if (isAnyPnl(f)) return true;
+  if (v === null || v === undefined) return false;
+  if (f.outcome === "win" && !(v > 0)) return false;
+  if (f.outcome === "loss" && !(v < 0)) return false;
+  return (f.min === null || v >= f.min) && (f.max === null || v <= f.max);
+}
+const fmtDollars = (v: number) => `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+/** How a set filter reads: "Losers ≤ -$250", "P&L -$50 to $50". */
+export function describePnl(f: PnlFilter): string {
+  const range =
+    f.min !== null && f.max !== null
+      ? `${fmtDollars(f.min)} to ${fmtDollars(f.max)}`
+      : f.min !== null
+        ? `≥ ${fmtDollars(f.min)}`
+        : f.max !== null
+          ? `≤ ${fmtDollars(f.max)}`
+          : "";
+  const what = f.outcome === "win" ? "Winners" : f.outcome === "loss" ? "Losers" : "P&L";
+  return range ? `${what} ${range}` : what;
+}
+/** In a page link: "loss:..-250", "win:500..", "all:-50..50". */
+export function pnlParam(f: PnlFilter): string {
+  return `${f.outcome}:${f.min ?? ""}..${f.max ?? ""}`;
+}
+export function parsePnlParam(raw: string | null): PnlFilter | null {
+  const m = raw?.match(/^(all|win|loss):(-?\d+(?:\.\d+)?)?\.\.(-?\d+(?:\.\d+)?)?$/);
+  if (!m) return null;
+  const f = pnlFilter({ outcome: m[1], min: m[2] ?? null, max: m[3] ?? null });
+  return isAnyPnl(f) ? null : f;
+}
+
 /**
  * One page's Filters-popover state (see AdvancedFilters and
  * lib/positionFilters.ts):
@@ -290,6 +346,7 @@ export function parseChangeParam(raw: string | null): ChangeRule[] {
  *   nothing; abv50Not/abv200Not keep the readings OUTSIDE the range
  *   instead, ignored while it's Any.
  * - changeRules: price change before entry, all of which must hold.
+ * - pnl: realized P&L -- winners or losers, within a $ range.
  * Read them through filterValues(), which makes the stored JSON safe.
  */
 export interface PositionFilterStores {
@@ -302,6 +359,7 @@ export interface PositionFilterStores {
   abv50Not: Writable<boolean>;
   abv200Not: Writable<boolean>;
   changeRules: Writable<ChangeRule[]>;
+  pnl: Writable<PnlFilter>;
 }
 function positionFilterStores(prefix: string): PositionFilterStores {
   return {
@@ -314,6 +372,7 @@ function positionFilterStores(prefix: string): PositionFilterStores {
     abv50Not: persisted<boolean>(`${prefix}.abv50Not`, false),
     abv200Not: persisted<boolean>(`${prefix}.abv200Not`, false),
     changeRules: persisted<ChangeRule[]>(`${prefix}.changeRules`, []),
+    pnl: persisted<PnlFilter>(`${prefix}.pnl`, ANY_PNL),
   };
 }
 /** The Positions page's filters. */
