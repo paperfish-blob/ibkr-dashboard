@@ -9,17 +9,21 @@
    */
   import { GREEN, ORANGE, RED, breadthLevelColor } from "$lib/breadthZones";
   import { breadthMatches, breadthRange, isAnyBreadth, type BreadthRange } from "$lib/stores";
+  import HistBars, { binStats, type HistBar } from "./HistBars.svelte";
 
   interface Props {
     label: string;
     /** Each position's reading at entry (null: none), before this filter. */
     values: (number | null)[];
+    /** Each position's realized P&L, alongside values -- for the bars'
+     *  tooltips. */
+    pnl?: number[];
     range: BreadthRange;
     /** Keep the readings outside the range instead. */
     not?: boolean;
     onChange: (range: BreadthRange, not: boolean) => void;
   }
-  let { label, values, range, not = false, onChange }: Props = $props();
+  let { label, values, pnl, range, not = false, onChange }: Props = $props();
 
   const PICKS: { label: string; range: BreadthRange }[] = [
     { label: "Any", range: [0, 100] },
@@ -36,6 +40,8 @@
     { from: 80, to: 100, color: RED },
   ];
   const BAR_MAX_PX = 30;
+  /** A band the range covers, outside the strips' coloured zones. */
+  const ON_FILL = "rgba(91, 108, 255, 0.6)";
 
   const [lo, hi] = $derived(breadthRange(range));
   const any = $derived(isAnyBreadth([lo, hi]));
@@ -59,18 +65,27 @@
 
   /** Positions entered in each 10-point band, coloured by the strips'
    *  levels while the range covers the band. */
-  const bars = $derived.by(() => {
-    const counts = Array(10).fill(0) as number[];
-    for (const v of values) if (v !== null) counts[Math.min(9, Math.floor(v / 10))]++;
-    const top = Math.max(1, ...counts);
-    return counts.map((n, i) => ({
-      left: i * 10,
-      height: n ? Math.max(2, Math.round((n / top) * BAR_MAX_PX)) : 0,
+  const bars = $derived.by((): HistBar[] => {
+    const stats = binStats(values, pnl, 10, (v) => Math.min(9, Math.floor(v / 10)), (v) =>
+      breadthMatches(v, [lo, hi], inverted),
+    );
+    const top = Math.max(1, ...stats.map((b) => b.count));
+    return stats.map((b, i) => {
       // Under Not, a band counts unless it lies wholly inside the range.
-      on: inverted ? !(i * 10 >= lo && i * 10 + 10 <= hi) : i * 10 < hi && i * 10 + 10 > lo,
-      color: breadthLevelColor(i * 10 + 5),
-      title: `${i * 10}–${i * 10 + 10}%: ${n} position${n === 1 ? "" : "s"}`,
-    }));
+      const on = inverted ? !(i * 10 >= lo && i * 10 + 10 <= hi) : i * 10 < hi && i * 10 + 10 > lo;
+      return {
+        key: i,
+        left: i * 10,
+        width: 10,
+        height: b.count ? Math.max(2, Math.round((b.count / top) * BAR_MAX_PX)) : 0,
+        fill: on ? (breadthLevelColor(i * 10 + 5) ?? ON_FILL) : null,
+        label: `${label} ${i * 10}–${i * 10 + 10}%`,
+        count: b.count,
+        wins: b.wins,
+        pnl: b.pnl,
+        kept: any ? null : b.kept,
+      };
+    });
   });
 
   const fmt = (v: number) => String(Math.round(v * 10) / 10);
@@ -127,18 +142,7 @@
     </span>
   </div>
 
-  <div class="hist" aria-hidden="true">
-    {#each bars as b (b.left)}
-      <span
-        class="bar"
-        class:on={b.on}
-        title={b.title}
-        style:left="{b.left}%"
-        style:height="{b.height}px"
-        style:background={b.on && b.color ? b.color : null}
-      ></span>
-    {/each}
-  </div>
+  <div class="hist"><HistBars {bars} height={32} /></div>
 
   <div class="slider">
     <div class="track">
@@ -244,20 +248,7 @@
   }
 
   .hist {
-    position: relative;
-    height: 32px;
     margin-bottom: 3px;
-  }
-  .bar {
-    position: absolute;
-    bottom: 0;
-    width: calc(10% - 3px);
-    margin-left: 1.5px;
-    border-radius: 2px 2px 0 0;
-    background: var(--border-12);
-  }
-  .bar.on {
-    background: rgba(91, 108, 255, 0.6);
   }
 
   /* Two range inputs stacked on one track: each input ignores the pointer

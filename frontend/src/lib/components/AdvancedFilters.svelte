@@ -7,6 +7,9 @@
     /** [ABV/50, ABV/200] at entry for each position the other filters
      *  leave, null where there's no reading. */
     values: [number | null, number | null][];
+    /** Those positions' realized P&L, alongside values -- for the bars'
+     *  tooltips. */
+    pnl?: number[];
     abv50: BreadthRange;
     abv200: BreadthRange;
     /** Keep readings outside that measure's range instead. */
@@ -21,6 +24,8 @@
     /** Per rule, its reading for each position the other filters and
      *  rules leave (null: no history; undefined: loading). */
     values: (number | null | undefined)[][];
+    /** Per rule, those positions' realized P&L, alongside values. */
+    pnl?: number[][];
     onChange: (rules: ChangeRule[]) => void;
     /** Why the readings couldn't be loaded, if they couldn't. */
     error?: string;
@@ -269,6 +274,7 @@
             <BreadthRangeFilter
               label="ABV/50"
               values={values50}
+              pnl={breadth.pnl}
               range={breadth.abv50}
               not={breadth.not50}
               onChange={(r, not) => breadth.onChange(50, r, not)}
@@ -276,6 +282,7 @@
             <BreadthRangeFilter
               label="ABV/200"
               values={values200}
+              pnl={breadth.pnl}
               range={breadth.abv200}
               not={breadth.not200}
               onChange={(r, not) => breadth.onChange(200, r, not)}
@@ -292,7 +299,12 @@
             Price change before entry <span class="sec-hint">up to the close before the buy</span>
           </div>
           {#if priceChange.error}<div class="sec-error">{priceChange.error}</div>{/if}
-          <PriceChangeFilter rules={priceChange.rules} values={priceChange.values} onChange={priceChange.onChange} />
+          <PriceChangeFilter
+            rules={priceChange.rules}
+            values={priceChange.values}
+            pnl={priceChange.pnl}
+            onChange={priceChange.onChange}
+          />
         </div>
         </div>
       {/if}

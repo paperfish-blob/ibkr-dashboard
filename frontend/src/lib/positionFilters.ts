@@ -1,5 +1,6 @@
 import { derived, type Readable } from "svelte/store";
 import type { IsoDate, Position } from "$lib/api";
+import { num } from "$lib/format";
 import type { BreadthLookups } from "$lib/breadth";
 import type { PositionFilterControls } from "$lib/components/AdvancedFilters.svelte";
 import { changeKey, ensurePriceChanges, type PriceChanges } from "$lib/priceChange";
@@ -180,9 +181,13 @@ export interface FilterOutcome {
   /** [ABV/50, ABV/200] at entry for each position the other filters keep
    *  -- the breadth section's histograms (empty while breadth can't load). */
   breadthValues: [number | null, number | null][];
+  /** Those positions' realized P&L, alongside breadthValues. */
+  breadthPnl: number[];
   /** Per shown rule, its reading for each position the other filters and
    *  rules keep (undefined: still loading). */
   changeValues: (number | null | undefined)[][];
+  /** Those positions' realized P&L, alongside changeValues. */
+  changePnl: number[][];
 }
 
 /**
@@ -225,6 +230,8 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
   );
   /** Every rule but `skip` holds (-1: every rule). */
   const rulesHold = (i: number, skip = -1) => changePass[i].every((ok, k) => k === skip || ok);
+  const pnl = basic.map((p) => num(p.realized_pnl));
+  const forRule = (k: number) => (_: unknown, i: number) => breadthPass[i] && rulesHold(i, k);
 
   return {
     filtered: basic.filter((_, i) => breadthPass[i] && rulesHold(i)),
@@ -232,7 +239,9 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
     // Each section's bars show what the others keep: breadth's skip the
     // breadth filter, each rule's skip that rule.
     breadthValues: breadthAll.filter((_, i) => rulesHold(i)),
-    changeValues: rules.map((_, k) => changeAll.flatMap((vs, i) => (breadthPass[i] && rulesHold(i, k) ? [vs[k]] : []))),
+    breadthPnl: breadth.ok ? pnl.filter((_, i) => rulesHold(i)) : [],
+    changeValues: rules.map((_, k) => changeAll.filter(forRule(k)).map((vs) => vs[k])),
+    changePnl: rules.map((_, k) => pnl.filter(forRule(k))),
   };
 }
 
@@ -260,6 +269,7 @@ export function filterControls(
     breadth: opts.breadthOk
       ? {
           values: out.breadthValues,
+          pnl: out.breadthPnl,
           abv50: v.abv50,
           abv200: v.abv200,
           not50: v.abv50Not,
@@ -270,6 +280,7 @@ export function filterControls(
     priceChange: {
       rules: v.changeRules,
       values: out.changeValues,
+      pnl: out.changePnl,
       onChange: (next) => s.changeRules.set(next),
       error: opts.changeError,
     },

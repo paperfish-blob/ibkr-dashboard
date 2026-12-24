@@ -15,6 +15,7 @@
     type ChangeOp,
     type ChangeRule,
   } from "$lib/stores";
+  import HistBars, { binStats, type HistBar } from "./HistBars.svelte";
 
   interface Props {
     rules: ChangeRule[];
@@ -22,9 +23,12 @@
      *  other filters and rules leave -- null: no close history; undefined:
      *  still loading. */
     values: (number | null | undefined)[][];
+    /** Per rule, each of those positions' realized P&L, alongside values --
+     *  for the bars' tooltips. */
+    pnl?: number[][];
     onChange: (rules: ChangeRule[]) => void;
   }
-  let { rules, values, onChange }: Props = $props();
+  let { rules, values, pnl, onChange }: Props = $props();
 
   // An empty list shows one blank rule to start from.
   const shown = $derived(rules.length ? rules : [NEW_CHANGE_RULE]);
@@ -48,6 +52,8 @@
   const EDGES = [-Infinity, -20, -10, -5, 0, 5, 10, 20, 30, 50, 100, Infinity];
   const BINS = EDGES.length - 1;
   const BAR_MAX_PX = 38;
+  const ALL_FILL = "var(--accent)";
+  const PART_FILL = "color-mix(in srgb, var(--accent) 45%, transparent)";
 
   function update(i: number, patch: Partial<ChangeRule>) {
     onChange(shown.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -89,14 +95,8 @@
       const loading = all.some((v) => v === undefined);
       const readings = all.filter((v): v is number => v !== null && v !== undefined);
       const on = isChangeRuleOn(r);
-      const counts = Array(BINS).fill(0) as number[];
-      const pass = Array(BINS).fill(0) as number[];
-      for (const v of readings) {
-        const k = binOf(v);
-        counts[k]++;
-        if (changeMatches(v, r)) pass[k]++;
-      }
-      const top = Math.max(1, ...counts);
+      const stats = binStats(all, pnl?.[i], BINS, binOf, (v) => changeMatches(v, r));
+      const top = Math.max(1, ...stats.map((b) => b.count));
       let mark: number | null = null;
       if (on) {
         const t = r.value!;
@@ -114,13 +114,21 @@
         passed,
         readings: readings.length,
         mark,
-        bars: counts.map((n, k) => ({
-          left: (k / BINS) * 100,
-          height: n ? Math.max(2, Math.round((n / top) * BAR_MAX_PX)) : 0,
-          // All of the band passes, part of it, or none.
-          tone: !on ? "all" : pass[k] === n && n ? "all" : pass[k] ? "part" : "none",
-          title: `${k === 0 ? "Under -20" : k === BINS - 1 ? "100 or more" : `${EDGES[k]} to ${EDGES[k + 1]}`}%: ${n}${on ? ` (${pass[k]} pass)` : ""}`,
-        })),
+        bars: stats.map(
+          (b, k): HistBar => ({
+            key: k,
+            left: (k / BINS) * 100,
+            width: 100 / BINS,
+            height: b.count ? Math.max(2, Math.round((b.count / top) * BAR_MAX_PX)) : 0,
+            // All of the band passes, part of it, or none.
+            fill: !on || (b.kept === b.count && b.count) ? ALL_FILL : b.kept ? PART_FILL : null,
+            label: `${r.days}-day change ${k === 0 ? "under -20%" : k === BINS - 1 ? "100% or more" : `${EDGES[k]}% to ${EDGES[k + 1]}%`}`,
+            count: b.count,
+            wins: b.wins,
+            pnl: b.pnl,
+            kept: on ? b.kept : null,
+          }),
+        ),
         countText: loading
           ? "Loading closes…"
           : on
@@ -183,11 +191,10 @@
           />
           <span class="unit">%</span>
         </div>
-        <div class="hist" aria-hidden="true">
-          {#each v.bars as b (b.left)}
-            <span class="bar {b.tone}" title={b.title} style:left="{b.left}%" style:height="{b.height}px"></span>
-          {/each}
-          {#if v.mark !== null}<span class="mark" style:left="{v.mark}%"></span>{/if}
+        <div class="hist">
+          <HistBars bars={v.bars} height={40}>
+            {#if v.mark !== null}<span class="mark" style:left="{v.mark}%"></span>{/if}
+          </HistBars>
         </div>
         <div class="scale" aria-hidden="true">
           {#each TICKS as t, k (t)}<span style:left="{((k + 1) / BINS) * 100}%">{t}</span>{/each}
@@ -385,25 +392,10 @@
     color: #fff;
   }
   .hist {
-    position: relative;
-    height: 40px;
     margin-top: 4px;
   }
-  .bar {
-    position: absolute;
-    bottom: 0;
-    width: calc(100% / 11 - 3px);
-    margin-left: 1.5px;
-    border-radius: 2px 2px 0 0;
-    background: var(--border-12);
-  }
-  .bar.all {
-    background: var(--accent);
-  }
-  .bar.part {
-    background: color-mix(in srgb, var(--accent) 45%, transparent);
-  }
   .mark {
+    pointer-events: none;
     position: absolute;
     top: -4px;
     bottom: 0;
