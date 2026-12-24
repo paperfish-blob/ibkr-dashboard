@@ -27,35 +27,26 @@
     posSymbols,
     posCarryInOnly,
     posGroupBy,
-    posSide,
-    posDateFrom,
-    posDateTo,
-    posAssetCategories,
     posStreakIncludePartial,
     posStreakLossLines,
-    posAbv50,
-    posAbv200,
-    posAbv50Not,
-    posAbv200Not,
-    ANY_BREADTH,
-    breadthRange,
-    breadthMatches,
-    breadthParam,
-    parseBreadthParam,
-    isAnyBreadth,
-    type BreadthRange,
-    posChangeRules,
-    NEW_CHANGE_RULE,
-    changeRules,
-    changeMatches,
-    changeParam,
-    parseChangeParam,
-    isChangeRuleOn,
+    posFilters,
     type PosFilter,
     type PosGroupBy,
   } from "$lib/stores";
   import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
-  import { changeKey, ensurePriceChanges, priceChanges } from "$lib/priceChange";
+  import { priceChanges } from "$lib/priceChange";
+  import {
+    applyFilterParams,
+    applyPositionFilters,
+    categoryCounts as countCategories,
+    clearFilters,
+    clipToPeriod,
+    filterControls,
+    filterParams,
+    filterValues,
+    keepDatesInPeriod,
+    loadPriceChanges,
+  } from "$lib/positionFilters";
 
   const POLL_MS = 30_000;
 
@@ -81,15 +72,15 @@
   // A custom From/To wins; otherwise the selected year; otherwise
   // everything from the first position on.
   const qqqRange = $derived.by(() => {
-    if ($posDateFrom || $posDateTo) return { from: $posDateFrom, to: $posDateTo };
+    const { dateFrom, dateTo } = $posFilterValues;
+    if (dateFrom || dateTo) return { from: dateFrom, to: dateTo };
     if (/^\d{4}$/.test($period)) return { from: `${$period}-01-01`, to: `${$period}-12-31` };
     return { from: earliestPositionDate, to: null };
   });
 
   $effect(() => {
-    const start = $posDateFrom && (!earliestPositionDate || $posDateFrom < earliestPositionDate)
-      ? $posDateFrom
-      : earliestPositionDate;
+    const { dateFrom } = $posFilterValues;
+    const start = dateFrom && (!earliestPositionDate || dateFrom < earliestPositionDate) ? dateFrom : earliestPositionDate;
     if (!start) return;
     const daysSince = Math.ceil((Date.now() - new Date(start).getTime()) / 86_400_000);
     const needed = daysSince + 400;
@@ -127,32 +118,12 @@
     const groupBy = qs.get("groupBy");
     if (groupBy === "exit" || groupBy === "entry") posGroupBy.set(groupBy);
 
-    const side = qs.get("side");
-    if (side === "all" || side === "long" || side === "short") posSide.set(side);
-
-    const dateFrom = qs.get("dateFrom");
-    if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) posDateFrom.set(dateFrom);
-
-    const dateTo = qs.get("dateTo");
-    if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateTo)) posDateTo.set(dateTo);
-
     const partials = qs.get("partials");
     if (partials === "0" || partials === "1") posStreakIncludePartial.set(partials === "1");
 
-    const assetCat = qs.get("assetCat");
-    if (assetCat) posAssetCategories.set(assetCat.split(",").filter(Boolean));
-
-    // "20-40": ABV/50 (or ABV/200) at entry between 20% and 40%; "!20-40"
-    // outside it.
-    for (const ma of [50, 200] as const) {
-      const f = parseBreadthParam(qs.get(`abv${ma}`));
-      if (f) setPosBreadth(ma, f.range, f.not);
-    }
-
-    // "63:gte:30,5:lt:5": the stock rose 30%+ over the 63 trading days
-    // before entry, and under 5% over the last 5.
-    const chg = parseChangeParam(qs.get("chg"));
-    if (chg.length) posChangeRules.set(chg);
+    // Date range, side, asset category, breadth at entry ("abv50=!20-40")
+    // and price change before entry ("chg=63:gte:30,5:lt:5").
+    applyFilterParams(qs, posFilters);
   }
 
   function resetAllFilters() {
@@ -161,20 +132,12 @@
     posSymbols.set([]);
     posCarryInOnly.set(false);
     posGroupBy.set("exit");
-    posSide.set("all");
-    posDateFrom.set(null);
-    posDateTo.set(null);
-    posAssetCategories.set([]);
     posStreakIncludePartial.set(true);
-    setPosBreadth(50, ANY_BREADTH, false);
-    setPosBreadth(200, ANY_BREADTH, false);
-    posChangeRules.set([]);
+    clearFilters(posFilters);
   }
 
-  function setPosBreadth(ma: 50 | 200, r: BreadthRange, not: boolean) {
-    (ma === 50 ? posAbv50 : posAbv200).set(r);
-    (ma === 50 ? posAbv50Not : posAbv200Not).set(not);
-  }
+  /** The Filters popover's filters (date range ... price change), safe. */
+  const posFilterValues = filterValues(posFilters);
 
   // Seed filters from the URL once, on load. The sync effect below never
   // reads the URL back, so this can't loop with it.
@@ -207,20 +170,7 @@
   // this one range instead of two overlapping filters. Runs once more
   // after its own .set() calls with nothing left to change, so it settles
   // rather than looping.
-  $effect(() => {
-    if ($period === "all") return;
-    const yearStart = `${$period}-01-01`;
-    const yearEnd = `${$period}-12-31`;
-    // Entirely outside the new year -- nothing left to clip to, so clear
-    // both ends rather than collapse them onto one meaningless boundary.
-    if (($posDateTo && $posDateTo < yearStart) || ($posDateFrom && $posDateFrom > yearEnd)) {
-      if ($posDateFrom !== null) posDateFrom.set(null);
-      if ($posDateTo !== null) posDateTo.set(null);
-    } else {
-      if ($posDateFrom && $posDateFrom < yearStart) posDateFrom.set(yearStart);
-      if ($posDateTo && $posDateTo > yearEnd) posDateTo.set(yearEnd);
-    }
-  });
+  $effect(() => keepDatesInPeriod(posFilters, $posFilterValues, $period));
 
   // Keep the URL in sync with the filters, one-way (store -> URL). Only
   // reads the filter stores, never page.url, so it can't feed back into
@@ -232,15 +182,8 @@
     if ($posSymbols.length > 0) parts.push(`symbols=${$posSymbols.join(",")}`);
     if ($posCarryInOnly) parts.push("carryIn=1");
     if ($posGroupBy !== "exit") parts.push(`groupBy=${$posGroupBy}`);
-    if ($posSide !== "all") parts.push(`side=${$posSide}`);
-    if ($posDateFrom) parts.push(`dateFrom=${$posDateFrom}`);
-    if ($posDateTo) parts.push(`dateTo=${$posDateTo}`);
-    if ($posAssetCategories.length > 0) parts.push(`assetCat=${$posAssetCategories.join(",")}`);
     if (!$posStreakIncludePartial) parts.push("partials=0");
-    if (!isAnyBreadth(abv50Range)) parts.push(`abv50=${breadthParam(abv50Range, $posAbv50Not)}`);
-    if (!isAnyBreadth(abv200Range)) parts.push(`abv200=${breadthParam(abv200Range, $posAbv200Not)}`);
-    const chg = changeParam(changeRuleList);
-    if (chg) parts.push(`chg=${chg}`);
+    parts.push(...filterParams($posFilterValues));
 
     const qs = parts.join("&");
     goto(qs ? `/positions?${qs}` : "/positions", {
@@ -274,11 +217,7 @@
 
   const carryInCount = $derived(($positions?.positions ?? []).filter((p) => p.is_carry_in).length);
 
-  const categoryCounts = $derived.by(() => {
-    const m = new Map<string, number>();
-    for (const p of $positions?.positions ?? []) m.set(p.asset_category, (m.get(p.asset_category) ?? 0) + 1);
-    return m;
-  });
+  const categoryCounts = $derived(countCategories($positions?.positions ?? []));
 
   // Keyed off whichever date posGroupBy currently keys the table's day bands
   // off -- a position without that date (a still-open position under "exit",
@@ -291,100 +230,28 @@
   // selected -- the reconciling $effect above only reacts to $period
   // itself changing, so a date typed in while a specific year is already
   // active needs this instead to land inside it right away.
-  function clipToPeriod(d: string | null): string | null {
-    if (!d || $period === "all") return d;
-    const yearStart = `${$period}-01-01`;
-    const yearEnd = `${$period}-12-31`;
-    if (d < yearStart) return yearStart;
-    if (d > yearEnd) return yearEnd;
-    return d;
-  }
+  const clipDate = (d: string | null) => clipToPeriod(d, $period);
 
-  // Breadth at entry: a range only filters once the series has loaded --
-  // until then (or with no shared close data at all) it can't be judged,
-  // and hiding every position would be worse than ignoring it.
-  const abv50Range = $derived(breadthRange($posAbv50));
-  const abv200Range = $derived(breadthRange($posAbv200));
-  const breadthActive = $derived($breadthLookups.ok && !(isAnyBreadth(abv50Range) && isAnyBreadth(abv200Range)));
-  /** [ABV/50, ABV/200] at the close before a position's entry. */
-  function breadthAtEntry(p: Position): [number | null, number | null] {
-    return p.open_date ? [$breadthLookups.at50(p.open_date), $breadthLookups.at200(p.open_date)] : [null, null];
-  }
-
-  /** Everything but the breadth filter -- what its bars and counts show. */
-  const beforeBreadth = $derived.by(() => {
+  /** This page's own filters -- status, symbol, carry-in -- before the
+   *  Filters popover's (lib/positionFilters). */
+  const pagePool = $derived.by(() => {
     const all = $positions?.positions ?? [];
-    const byStatus = all.filter((p) => {
-      if ($posFilter === "open") return p.is_open;
-      if ($posFilter === "closed") return !p.is_open;
-      return true;
+    return all.filter((p) => {
+      if ($posFilter === "open" && !p.is_open) return false;
+      if ($posFilter === "closed" && p.is_open) return false;
+      if ($posSymbols.length && !$posSymbols.includes(p.symbol)) return false;
+      return !$posCarryInOnly || p.is_carry_in;
     });
-    const bySymbol = $posSymbols.length
-      ? byStatus.filter((p) => $posSymbols.includes(p.symbol))
-      : byStatus;
-    const byDateRange =
-      $posDateFrom || $posDateTo
-        ? bySymbol.filter((p) => {
-            const d = groupDate(p);
-            if (d === null) return false;
-            if ($posDateFrom && d < $posDateFrom) return false;
-            if ($posDateTo && d > $posDateTo) return false;
-            return true;
-          })
-        : bySymbol;
-    const bySide = $posSide === "all" ? byDateRange : byDateRange.filter((p) => p.direction === $posSide);
-    const byCategory = $posAssetCategories.length
-      ? bySide.filter((p) => $posAssetCategories.includes(p.asset_category))
-      : bySide;
-    return $posCarryInOnly ? byCategory.filter((p) => p.is_carry_in) : byCategory;
   });
-  const breadthAll = $derived($breadthLookups.ok ? beforeBreadth.map(breadthAtEntry) : []);
-  const breadthPass = $derived(
-    beforeBreadth.map(
-      (_, i) =>
-        !breadthActive ||
-        (breadthMatches(breadthAll[i][0], abv50Range, $posAbv50Not) &&
-          breadthMatches(breadthAll[i][1], abv200Range, $posAbv200Not)),
-    ),
+  $effect(() => loadPriceChanges($positions?.positions ?? [], $posFilterValues.changeRules));
+  const filterOutcome = $derived(
+    applyPositionFilters(pagePool, $posFilterValues, {
+      dateOf: groupDate,
+      breadth: $breadthLookups,
+      changes: $priceChanges,
+    }),
   );
-
-  // Price change before entry: every rule must hold. A rule's readings are
-  // fetched per day count; until a position's reading has arrived it isn't
-  // judged (undefined passes), while null -- no close history -- fails any
-  // rule that's set.
-  const changeRuleList = $derived(changeRules($posChangeRules));
-  /** The rules the popover shows -- an empty list shows one blank rule. */
-  const shownChangeRules = $derived(changeRuleList.length ? changeRuleList : [NEW_CHANGE_RULE]);
-  $effect(() => {
-    const items = ($positions?.positions ?? []).flatMap((p) =>
-      p.open_date ? [{ symbol: p.symbol, date: p.open_date }] : [],
-    );
-    if (items.length) ensurePriceChanges(shownChangeRules.map((r) => r.days), items);
-  });
-  const changeAll = $derived(
-    beforeBreadth.map((p) =>
-      shownChangeRules.map((r) =>
-        p.open_date ? $priceChanges.tables.get(r.days)?.get(changeKey(p.symbol, p.open_date)) : null,
-      ),
-    ),
-  );
-  const changePass = $derived(
-    changeAll.map((vs) =>
-      shownChangeRules.map((r, k) => !isChangeRuleOn(r) || vs[k] === undefined || changeMatches(vs[k], r)),
-    ),
-  );
-  /** Every rule but `skip` holds (-1: every rule). */
-  const rulesHold = (i: number, skip = -1) => changePass[i].every((ok, k) => k === skip || ok);
-
-  // Each section's bars show what the other filters leave: breadth's skip
-  // the breadth filter, each change rule's skip that rule.
-  const breadthValues = $derived(breadthAll.filter((_, i) => rulesHold(i)));
-  const changeValues = $derived(
-    shownChangeRules.map((_, k) =>
-      changeAll.flatMap((vs, i) => (breadthPass[i] && rulesHold(i, k) ? [vs[k]] : [])),
-    ),
-  );
-  const filtered = $derived(beforeBreadth.filter((_, i) => breadthPass[i] && rulesHold(i)));
+  const filtered = $derived(filterOutcome.filtered);
 
   const total = $derived(
     filtered.reduce((sum, p) => sum + (p.realized_pnl === null ? 0 : num(p.realized_pnl)), 0),
@@ -522,34 +389,13 @@
       </div>
       <div class="toolbar-right">
         <AdvancedFilters
-          dateFrom={$posDateFrom}
-          dateTo={$posDateTo}
-          onDateChange={(from, to) => {
-            posDateFrom.set(clipToPeriod(from));
-            posDateTo.set(clipToPeriod(to));
-          }}
-          side={$posSide}
-          onSideChange={(v) => posSide.set(v)}
+          {...filterControls(posFilters, $posFilterValues, filterOutcome, {
+            breadthOk: $breadthLookups.ok,
+            changeError: $priceChanges.error,
+            clip: clipDate,
+          })}
           categories={categoryCounts}
-          activeCategories={$posAssetCategories}
-          onCategoriesChange={(next) => posAssetCategories.set(next)}
           matchCount={filtered.length}
-          breadth={$breadthLookups.ok
-            ? {
-                values: breadthValues,
-                abv50: abv50Range,
-                abv200: abv200Range,
-                not50: $posAbv50Not,
-                not200: $posAbv200Not,
-                onChange: setPosBreadth,
-              }
-            : undefined}
-          priceChange={{
-            rules: changeRuleList,
-            values: changeValues,
-            onChange: (next) => posChangeRules.set(next),
-            error: $priceChanges.error,
-          }}
         />
         {#if carryInCount > 0}
           <button
@@ -587,11 +433,11 @@
       onTogglePartial={(v) => posStreakIncludePartial.set(v)}
       lossLines={$posStreakLossLines}
       onLossLinesChange={(v) => posStreakLossLines.set(v)}
-      selectedFrom={$posDateFrom}
-      selectedTo={$posDateTo}
+      selectedFrom={$posFilterValues.dateFrom}
+      selectedTo={$posFilterValues.dateTo}
       onSelectRun={(from, to) => {
-        posDateFrom.set(clipToPeriod(from));
-        posDateTo.set(clipToPeriod(to));
+        posFilters.dateFrom.set(clipDate(from));
+        posFilters.dateTo.set(clipDate(to));
       }}
     />
     <div class="gap"></div>

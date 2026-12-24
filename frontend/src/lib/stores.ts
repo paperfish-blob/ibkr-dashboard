@@ -155,43 +155,11 @@ export const posStreakLossLines = persisted<StreakLossLines>("ibkr.pos.streakLos
 
 export type PosSide = "all" | "long" | "short";
 
-/** Direction filter for the Positions page, same multi-value convention as
- *  posFilter. */
-export const posSide = persisted<PosSide>("ibkr.pos.side", "all");
-
-/** Date-range filter for the Positions page, as "YYYY-MM-DD" strings (or
- *  null for an open end) -- applied against whichever date posGroupBy
- *  currently keys off. The only "which dates" filter this page has --
- *  there's no separate month filter, since a month is just a date range
- *  a user would otherwise have to type by hand. */
-export const posDateFrom = persisted<string | null>("ibkr.pos.dateFrom", null);
-export const posDateTo = persisted<string | null>("ibkr.pos.dateTo", null);
-
-/** Asset-category filter (e.g. "STK", "CFD"), same multi-select convention
- *  as posSymbols -- empty means every category. */
-export const posAssetCategories = persisted<string[]>("ibkr.pos.assetCategories", []);
 
 /** An ABV reading range, in %, both ends inclusive. */
 export type BreadthRange = [number, number];
 export const ANY_BREADTH: BreadthRange = [0, 100];
 
-/** Breadth-at-entry filters for the Positions page: keep positions whose
- *  ABV/50 (or ABV/200) at the close before entry falls in the range.
- *  [0, 100] -- the default -- filters nothing. */
-export const posAbv50 = persisted<BreadthRange>("ibkr.pos.abv50", ANY_BREADTH);
-export const posAbv200 = persisted<BreadthRange>("ibkr.pos.abv200", ANY_BREADTH);
-
-/** The same filters for Positions Overview's Monthly P&L card -- kept apart
- *  from the Positions page's, so setting one never changes the other. */
-export const overviewAbv50 = persisted<BreadthRange>("ibkr.posOverview.abv50", ANY_BREADTH);
-export const overviewAbv200 = persisted<BreadthRange>("ibkr.posOverview.abv200", ANY_BREADTH);
-
-/** "Not": keep the readings OUTSIDE that measure's range instead. Ignored
- *  while the range is Any (nothing lies outside 0-100). */
-export const posAbv50Not = persisted<boolean>("ibkr.pos.abv50Not", false);
-export const posAbv200Not = persisted<boolean>("ibkr.pos.abv200Not", false);
-export const overviewAbv50Not = persisted<boolean>("ibkr.posOverview.abv50Not", false);
-export const overviewAbv200Not = persisted<boolean>("ibkr.posOverview.abv200Not", false);
 
 /** A stored or typed range made safe to use: numbers, clamped to 0-100,
  *  low end first. */
@@ -258,8 +226,6 @@ export interface ChangeRule {
 export const CHANGE_MAX_DAYS = 252;
 export const NEW_CHANGE_RULE: ChangeRule = { days: 5, op: "any", value: null };
 
-/** The Positions page's rules, all of which must hold. */
-export const posChangeRules = persisted<ChangeRule[]>("ibkr.pos.changeRules", []);
 
 const CHANGE_OPS: ChangeOp[] = ["any", "gt", "gte", "lte", "lt"];
 const CHANGE_SYMBOL: Record<Exclude<ChangeOp, "any">, string> = { gt: ">", gte: "≥", lte: "≤", lt: "<" };
@@ -312,6 +278,49 @@ export function parseChangeParam(raw: string | null): ChangeRule[] {
     }),
   ).filter(isChangeRuleOn);
 }
+
+/**
+ * One page's Filters-popover state (see AdvancedFilters and
+ * lib/positionFilters.ts):
+ * - dateFrom/dateTo: "YYYY-MM-DD", null for an open end, against whichever
+ *   date posGroupBy keys off. The only "which dates" filter -- a month is
+ *   just a date range.
+ * - side; assetCategories ("STK", "CFD"...; empty means every one).
+ * - abv50/abv200: ABV at the close before entry, [0, 100] (Any) filters
+ *   nothing; abv50Not/abv200Not keep the readings OUTSIDE the range
+ *   instead, ignored while it's Any.
+ * - changeRules: price change before entry, all of which must hold.
+ * Read them through filterValues(), which makes the stored JSON safe.
+ */
+export interface PositionFilterStores {
+  dateFrom: Writable<string | null>;
+  dateTo: Writable<string | null>;
+  side: Writable<PosSide>;
+  assetCategories: Writable<string[]>;
+  abv50: Writable<BreadthRange>;
+  abv200: Writable<BreadthRange>;
+  abv50Not: Writable<boolean>;
+  abv200Not: Writable<boolean>;
+  changeRules: Writable<ChangeRule[]>;
+}
+function positionFilterStores(prefix: string): PositionFilterStores {
+  return {
+    dateFrom: persisted<string | null>(`${prefix}.dateFrom`, null),
+    dateTo: persisted<string | null>(`${prefix}.dateTo`, null),
+    side: persisted<PosSide>(`${prefix}.side`, "all"),
+    assetCategories: persisted<string[]>(`${prefix}.assetCategories`, []),
+    abv50: persisted<BreadthRange>(`${prefix}.abv50`, ANY_BREADTH),
+    abv200: persisted<BreadthRange>(`${prefix}.abv200`, ANY_BREADTH),
+    abv50Not: persisted<boolean>(`${prefix}.abv50Not`, false),
+    abv200Not: persisted<boolean>(`${prefix}.abv200Not`, false),
+    changeRules: persisted<ChangeRule[]>(`${prefix}.changeRules`, []),
+  };
+}
+/** The Positions page's filters. */
+export const posFilters = positionFilterStores("ibkr.pos");
+/** Positions Overview's Monthly P&L card's -- kept apart from the Positions
+ *  page's, so setting one never changes the other. */
+export const overviewFilters = positionFilterStores("ibkr.posOverview");
 
 export type PosGroupBy = "exit" | "entry";
 

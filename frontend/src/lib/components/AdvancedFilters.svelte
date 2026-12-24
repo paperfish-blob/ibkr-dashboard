@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { BreadthRange, ChangeRule } from "$lib/stores";
+  import type { BreadthRange, ChangeRule, PosSide } from "$lib/stores";
 
   /** The breadth-at-entry section's data -- left out when the breadth
    *  series can't be loaded, which hides the section. */
@@ -25,42 +25,48 @@
     /** Why the readings couldn't be loaded, if they couldn't. */
     error?: string;
   }
-</script>
 
-<script lang="ts">
-  /**
-   * Consolidated "Filters" popover for the Positions page -- date range,
-   * side (long/short), asset category and breadth at entry (ABV/50,
-   * ABV/200; see BreadthRangeFilter) together behind one pill with a
-   * count badge, rather than each as its own toolbar control. Symbol stays
-   * as its own SymbolFilter pill since that's the one people reach for
-   * constantly; these three are reached for less often and would otherwise
-   * crowd the toolbar. There's no separate month filter -- a month is just
-   * a date range, so "which dates" has exactly one home: this popover's
-   * own date range section.
-   */
-  import { ANY_BREADTH, isAnyBreadth, isChangeRuleOn, type PosSide } from "$lib/stores";
-  import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
-  import PriceChangeFilter from "./PriceChangeFilter.svelte";
-
-
-  interface Props {
+  /** The filters themselves -- what lib/positionFilters' filterControls
+   *  builds from a page's stores. */
+  export interface PositionFilterControls {
     dateFrom: string | null;
     dateTo: string | null;
     onDateChange: (from: string | null, to: string | null) => void;
     side: PosSide;
     onSideChange: (side: PosSide) => void;
+    activeCategories: string[];
+    onCategoriesChange: (next: string[]) => void;
+    breadth?: BreadthFilterProps;
+    priceChange?: PriceChangeFilterProps;
+  }
+</script>
+
+<script lang="ts">
+  /**
+   * Consolidated "Filters" popover -- date range, side (long/short), asset
+   * category, breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
+   * and price change before entry (see PriceChangeFilter) together behind
+   * one pill with a count badge, rather than each as its own control. Used
+   * by the Positions page's toolbar and Positions Overview's Monthly P&L
+   * card, each with its own state (lib/positionFilters). On the Positions
+   * page, Symbol stays its own SymbolFilter pill since that's the one
+   * people reach for constantly. There's no separate month filter -- a month is just
+   * a date range, so "which dates" has exactly one home: this popover's
+   * own date range section.
+   */
+  import { ANY_BREADTH, isAnyBreadth, isChangeRuleOn } from "$lib/stores";
+  import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
+  import PriceChangeFilter from "./PriceChangeFilter.svelte";
+
+
+  interface Props extends PositionFilterControls {
     /** Asset category (e.g. "STK", "CFD") -> position count, for the chip
      *  list -- same counts-map convention as SymbolFilter. */
     categories: Map<string, number>;
-    activeCategories: string[];
-    onCategoriesChange: (next: string[]) => void;
-    /** Positions left after every active filter (not just these three) --
-     *  shown in the popover footer so a change's effect is visible without
+    /** Positions left after every active filter (not just these) -- shown
+     *  in the popover footer so a change's effect is visible without
      *  closing the popover. */
     matchCount: number;
-    breadth?: BreadthFilterProps;
-    priceChange?: PriceChangeFilterProps;
   }
   let {
     dateFrom,
@@ -171,8 +177,17 @@
       // left the DOM by the time this runs, and would read as outside.
       if (container && !e.composedPath().includes(container)) open = false;
     }
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      open = false;
+    }
     document.addEventListener("click", onDocClick);
-    return () => document.removeEventListener("click", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
   });
 </script>
 

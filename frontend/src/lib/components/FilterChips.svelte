@@ -1,40 +1,28 @@
 <script lang="ts">
   /**
-   * The row under a card's header saying which breadth-at-entry ranges are
-   * on, each removable, with how many positions they leave -- shown only
-   * while a range is set (the caller decides).
+   * The row under a card's header saying which filters are on (see
+   * lib/positionFilters' filterChips), each removable, with how many
+   * positions they leave -- shown only while one is set (the caller
+   * decides).
    */
-  import { ANY_BREADTH, describeBreadth, isAnyBreadth, type BreadthRange } from "$lib/stores";
+  import type { FilterChip } from "$lib/positionFilters";
 
   interface Props {
-    abv50: BreadthRange;
-    abv200: BreadthRange;
-    not50?: boolean;
-    not200?: boolean;
-    onChange: (ma: 50 | 200, range: BreadthRange, not: boolean) => void;
+    chips: FilterChip[];
     matched: number;
     total: number;
-    /** Months whose P&L sign the filter flips (in range vs all positions). */
+    /** Months whose P&L sign the filters flip (kept vs all positions). */
     flips?: number;
   }
-  let { abv50, abv200, not50 = false, not200 = false, onChange, matched, total, flips = 0 }: Props = $props();
-
-  const chips = $derived(
-    (
-      [
-        [50, abv50, not50],
-        [200, abv200, not200],
-      ] as const
-    ).filter(([, r]) => !isAnyBreadth(r)),
-  );
+  let { chips, matched, total, flips = 0 }: Props = $props();
 </script>
 
 <div class="row">
-  <span class="lbl">Breadth at entry</span>
-  {#each chips as [ma, r, not] (ma)}
+  <span class="lbl">Filtered</span>
+  {#each chips as c (c.key)}
     <span class="chip">
-      {describeBreadth(ma, r, not)}
-      <button class="x" onclick={() => onChange(ma, ANY_BREADTH, false)} aria-label="Remove the ABV/{ma} range">×</button>
+      {c.label}
+      <button class="x" onclick={c.remove} aria-label="Remove {c.label}">×</button>
     </span>
   {/each}
   <span class="note">

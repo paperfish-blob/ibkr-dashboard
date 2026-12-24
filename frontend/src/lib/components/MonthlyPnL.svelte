@@ -63,8 +63,8 @@
      *  the choice can be shared across every page that embeds this panel. */
     view?: "charts" | "table";
     onViewChange?: (view: "charts" | "table") => void;
-    /** The same data before a filter (Positions Overview's breadth at
-     *  entry) -- when given, every month of it keeps its place on the axis,
+    /** The same data before a filter (Positions Overview's Filters
+     *  popover) -- when given, every month of it keeps its place on the axis,
      *  each chart draws it as a faint bar behind the filtered one on one
      *  shared scale, a month whose P&L changes sign is marked, and the
      *  headline reads "+$X of +$Y". Leave it out while nothing filters. */
@@ -153,7 +153,7 @@
   const months = $derived.by((): MonthBucket[] => {
     const own = bucketMonths(series, winRates, rrStats, streaks);
     if (!ghosts) return own;
-    // A month with nothing left in range still keeps its column.
+    // A month with nothing left after the filter still keeps its column.
     const byKey = new Map(own.map((m) => [m.key, m]));
     return ghosts.map(
       (g) =>
@@ -563,7 +563,7 @@
   {@render banner?.({ flips: flipCount })}
   {#if ghosts && view === "charts"}
     <div class="legend">
-      <span class="swatch in"></span>In range<span class="swatch all"></span>All {unitPlural}
+      <span class="swatch in"></span>Kept<span class="swatch all"></span>All {unitPlural}
     </div>
   {/if}
 
@@ -736,14 +736,14 @@
             <div class="t-month">{months[hoveredIndex].label}</div>
             <div class="t-val {toneOf(months[hoveredIndex].total)}">{fmtMoney(months[hoveredIndex].total, currency)}</div>
             <div class="t-sub">
-              {months[hoveredIndex].trades} {months[hoveredIndex].trades === 1 ? unit : unitPlural}{ghosts ? " in range" : ""}
+              {months[hoveredIndex].trades} {months[hoveredIndex].trades === 1 ? unit : unitPlural}{ghosts ? " kept" : ""}
             </div>
             {#if ghosts}
               {@const g = ghosts[hoveredIndex]}
               {@const outside = g.total - months[hoveredIndex].total}
               <div class="t-row t-sep"><span>All of {g.label.split(" ")[0]}</span><b class={toneOf(g.total)}>{fmtMoney(g.total, currency)}</b></div>
               <div class="t-sub">{g.trades} {g.trades === 1 ? unit : unitPlural}</div>
-              <div class="t-row"><span>Outside the range</span><b class={toneOf(outside)}>{fmtMoney(outside, currency)}</b></div>
+              <div class="t-row"><span>Filtered out</span><b class={toneOf(outside)}>{fmtMoney(outside, currency)}</b></div>
               <div class="t-sub">{g.trades - months[hoveredIndex].trades} {g.trades - months[hoveredIndex].trades === 1 ? unit : unitPlural}</div>
             {/if}
           </div>
