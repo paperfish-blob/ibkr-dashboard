@@ -200,6 +200,25 @@ token limited to 10/minute, and takes 10–40s. A second request while one is
 running is refused with `{"started": false}` and a message saying which year
 holds the slot.
 
+## Daily or weekly charts
+
+The **D / W** switch in the side panel's chart toolbar changes the position's
+chart from daily to weekly candles. The QQQ chart and the ABV strips switch
+with it, and the choice is remembered for every position. The full page has
+the same switch.
+
+- Each weekly candle covers Monday to Friday and is dated by the week's last
+  trading day. Each strip shows one reading per week, from the week's last
+  close.
+- Orders in the same week share one candle, so W3, W4 and W5 show as "W3–5".
+  The held band runs from the entry's week to the exit's week.
+- The weekly chart opens on a wider window, about half a year on each side of
+  the trade (at least a year in all), so the trade sits inside the bigger
+  trend. Clicking an order draws its price line but doesn't zoom in.
+- EMA 9, EMA 20, MA 50 and MA 200 count weeks on the weekly chart, so MA 200
+  needs about four years of prices. The weekly chart therefore fetches about
+  five years of history. The entry-line presets read ±2w, ±5w and ±10w.
+
 ## Market breadth (ABV/50, ABV/200)
 
 The two strips under the side panel's QQQ chart show, for each trading day,

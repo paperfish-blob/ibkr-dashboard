@@ -6,6 +6,7 @@
 
 import { get, writable, type Writable } from "svelte/store";
 import { browser } from "$app/environment";
+import type { Timeframe } from "$lib/timeframe";
 import {
   api,
   type HistoryStatus,
@@ -419,6 +420,11 @@ export function entryHalfBars(v: unknown): number {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.min(ENTRY_LENGTH_MAX, Math.max(ENTRY_LENGTH_MIN, n)) : 5;
 }
+
+/** The side panel's chart timeframe: daily candles (the default) or weekly,
+ *  from the D / W switch in the chart's toolbar. QQQ and the ABV strips
+ *  follow it, and it's remembered for every position. */
+export const posChartTimeframe = persisted<Timeframe>("ibkr.pos.chartTimeframe", "D");
 
 export type BreadthMode = "columns" | "days";
 

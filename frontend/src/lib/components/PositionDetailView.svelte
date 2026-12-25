@@ -23,8 +23,10 @@
     entryHalfBars,
     posEntryLabels,
     posEntryLength,
+    posChartTimeframe,
     type EntryLabels,
   } from "$lib/stores";
+  import { barTimeOf, toWeeklyBars, type Timeframe } from "$lib/timeframe";
   import { BREADTH_MAS, breadthLookups } from "$lib/breadth";
   import BreadthReading from "./BreadthReading.svelte";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
@@ -259,6 +261,20 @@
   // 400 so the average isn't cutting it close in a holiday-heavy stretch.
   const MA200_WARMUP_DAYS = 400;
   const MAX_LOOKBACK_DAYS = 3650; // matches the backend's Query(..., le=3650)
+  // The weekly chart's MA200 counts weeks: 200 weeks (1,400 days) of
+  // closes before its first point, on top of the half year the weekly view
+  // opens before the trade (and as much again when a recent trade's window
+  // is pushed back from today), rounded up.
+  const WEEKLY_MA200_WARMUP_DAYS = 1900;
+
+  // ── Daily or weekly ──────────────────────────────────────────────────
+  const weekly = $derived($posChartTimeframe === "W");
+  const TIMEFRAMES: { value: Timeframe; label: string; title: string }[] = [
+    { value: "D", label: "D", title: "Daily candles" },
+    { value: "W", label: "W", title: "Weekly candles, each dated by its week's last trading day" },
+  ];
+  /** The entry line's unit in the toolbar: bars are days or weeks. */
+  const barUnit = $derived(weekly ? "w" : "d");
 
   // How far back to fetch: enough trailing history from today to reach past
   // this position's own open date plus the MA200 warm-up, not just a fixed
@@ -268,7 +284,7 @@
   const lookbackDays = $derived.by(() => {
     if (!position.open_date) return 270;
     const daysSinceOpen = Math.ceil((Date.now() - new Date(position.open_date).getTime()) / 86_400_000);
-    return Math.min(MAX_LOOKBACK_DAYS, daysSinceOpen + MA200_WARMUP_DAYS);
+    return Math.min(MAX_LOOKBACK_DAYS, daysSinceOpen + (weekly ? WEEKLY_MA200_WARMUP_DAYS : MA200_WARMUP_DAYS));
   });
 
   /** A chart marker, colored the same as the transaction table's sides. */
@@ -292,6 +308,10 @@
   // opens on the trade itself; pan or zoom out for more history.
   const FOCUS_PADDING_DAYS = 20;
   const MIN_FOCUS_DAYS = 42;
+  // Weekly opens wider, so the trade sits inside the bigger trend: about
+  // half a year either side, and at least a year.
+  const WEEKLY_FOCUS_PADDING_DAYS = 182;
+  const WEEKLY_MIN_FOCUS_DAYS = 364;
   /** A selected row only zooms the chart when the default view spans more
    *  than this -- otherwise the row's date is already in view. */
   const ZOOM_ON_SELECT_DAYS = 120;
@@ -304,10 +324,11 @@
       ? Date.now()
       : new Date(dates.reduce((a, b) => (a > b ? a : b))).getTime();
 
-    let fromMs = openMs - FOCUS_PADDING_DAYS * DAY_MS;
-    let toMs = closeMs + FOCUS_PADDING_DAYS * DAY_MS;
+    const padDays = weekly ? WEEKLY_FOCUS_PADDING_DAYS : FOCUS_PADDING_DAYS;
+    let fromMs = openMs - padDays * DAY_MS;
+    let toMs = closeMs + padDays * DAY_MS;
 
-    const minSpanMs = MIN_FOCUS_DAYS * DAY_MS;
+    const minSpanMs = (weekly ? WEEKLY_MIN_FOCUS_DAYS : MIN_FOCUS_DAYS) * DAY_MS;
     if (toMs - fromMs < minSpanMs) {
       const midMs = (openMs + closeMs) / 2;
       fromMs = midMs - minSpanMs / 2;
@@ -465,6 +486,14 @@
   }
   const qqqWindowChange = $derived(windowChange(qqqBars));
   const symbolWindowChange = $derived(windowChange(marketData?.ok ? marketData.bars : []));
+
+  // What the two charts draw: the daily bars as fetched, or rolled up into
+  // weeks. Everything else here (the price strip, "while held", the
+  // headline moves) keeps reading the daily bars.
+  const symbolChartBars = $derived(marketData?.ok ? (weekly ? toWeeklyBars(marketData.bars) : marketData.bars) : []);
+  const qqqChartBars = $derived(weekly ? toWeeklyBars(qqqBars) : qqqBars);
+  /** A trade date on the chart: its own day, or its week's bar. */
+  const chartTime = (day: string) => (weekly ? barTimeOf(day, symbolChartBars) : day);
 
   /** The QQQ chart only shows alongside a symbol chart that loaded. */
   const showIndex = $derived(!!marketData?.ok && qqqBars.length > 0);
@@ -661,6 +690,11 @@
   // of a stack of labels on a single candle. Built from primitives so a
   // poll that changes nothing hands the charts the same objects.
   const heldRange = $derived(heldFrom && heldTo ? { from: heldFrom, to: heldTo } : null);
+  // On a weekly chart the band runs from the entry's week to the exit's:
+  // the exit's week is dated after the exit day, so it's snapped to it.
+  const chartHeldRange = $derived(
+    heldRange && weekly ? { from: heldRange.from, to: chartTime(heldRange.to) } : heldRange,
+  );
   // Each buy as its own short dashed line at its own (split-adjusted)
   // fill price -- no average entry. Built from primitives, so the 30s
   // positions poll replacing these objects doesn't redraw the chart.
@@ -708,13 +742,15 @@
     // One marker per day and letter: a day with W1, W2 and L3 shows
     // "W1–2" and "L3"; numbers that skip (W1, W3) are listed, not ranged.
     const groups: { time: string; letter: string; ns: number[]; isSell: boolean; color: string }[] = [];
+    // On a weekly chart a whole week's orders share its candle the same way.
     for (const r of chronoRows) {
       const letter = r.tag[0];
-      const g = groups.find((x) => x.time === r.leg.trade_date && x.letter === letter);
+      const time = chartTime(r.leg.trade_date);
+      const g = groups.find((x) => x.time === time && x.letter === letter);
       if (g) g.ns.push(r.n);
       else {
         const isSell = sideClass(r.leg.buy_sell) === "sell";
-        groups.push({ time: r.leg.trade_date, letter, ns: [r.n], isSell, color: legColor(r.kind, isSell, r.pnl) });
+        groups.push({ time, letter, ns: [r.n], isSell, color: legColor(r.kind, isSell, r.pnl) });
       }
     }
     const nums = (ns: number[]) =>
@@ -733,7 +769,9 @@
   /** The chart opens close in on the trade already, so a selected row only
    *  zooms it when the trade spans more than a few months. */
   const selectedFocusDate = $derived.by(() => {
-    if (!focusRange || !selectedTradeDate) return null;
+    // A weekly chart already shows the whole trade; zooming to ±45 days
+    // would leave a dozen candles.
+    if (weekly || !focusRange || !selectedTradeDate) return null;
     const span = (new Date(focusRange.to).getTime() - new Date(focusRange.from).getTime()) / DAY_MS;
     return span > ZOOM_ON_SELECT_DAYS ? selectedTradeDate : null;
   });
@@ -813,7 +851,7 @@
       </div>
     </div>
     <SymbolChart
-      history={qqqBars}
+      history={qqqChartBars}
       height={qqqH}
       regimeBands
       apsPane={false}
@@ -821,7 +859,7 @@
       showTimeAxis
       breadth={BREADTH_MAS}
       breadthHeight={stripH}
-      bandRange={heldRange}
+      bandRange={chartHeldRange}
       bandLabel={null}
       bandOnTop
       {focusRange}
@@ -835,9 +873,21 @@
 {#snippet dailyChart()}
   <div class="chart-toolbar">
     <div>
-      <span class="chart-title">{position.symbol} · 1D</span>
-      <span class="chart-sub">Daily Chart</span>
+      <span class="chart-title">{position.symbol} · {weekly ? "1W" : "1D"}</span>
+      <span class="chart-sub">{weekly ? "Weekly" : "Daily"} Chart</span>
     </div>
+    {#if marketData?.ok}
+      <div class="mini-seg tf-seg" role="group" aria-label="Chart timeframe">
+        {#each TIMEFRAMES as t (t.value)}
+          <button
+            class:active={$posChartTimeframe === t.value}
+            aria-pressed={$posChartTimeframe === t.value}
+            title={t.title}
+            onclick={() => posChartTimeframe.set(t.value)}>{t.label}</button
+          >
+        {/each}
+      </div>
+    {/if}
     {#if marketData?.ok && entrySegments.length}
       <div class="entry-ctl" bind:this={entryCtlEl}>
         <div class="mini-seg" role="group" aria-label="Entry line length">
@@ -846,13 +896,13 @@
             <button
               class:active={entryHalf === d}
               aria-pressed={entryHalf === d}
-              title="Entry lines run {d} trading days either side of each buy"
-              onclick={() => posEntryLength.set(d)}>±{d}d</button
+              title="Entry lines run {d} {weekly ? 'weeks' : 'trading days'} either side of each buy"
+              onclick={() => posEntryLength.set(d)}>±{d}{barUnit}</button
             >
           {/each}
           {#if !ENTRY_LENGTH_PRESETS.includes(entryHalf)}
             <button class="active" aria-pressed="true" title="Custom length -- change it in the ··· menu" onclick={() => (entryMenuOpen = true)}
-              >±{entryHalf}d</button
+              >±{entryHalf}{barUnit}</button
             >
           {/if}
         </div>
@@ -880,7 +930,7 @@
             <div class="menu-row">
               <div class="menu-head">
                 <span class="menu-label">Custom length</span>
-                <span class="menu-val">±{entryHalf} trading days</span>
+                <span class="menu-val">±{entryHalf} {weekly ? "weeks" : "trading days"}</span>
               </div>
               <input
                 type="range"
@@ -888,7 +938,7 @@
                 max={ENTRY_LENGTH_MAX}
                 step="1"
                 value={entryHalf}
-                aria-label="Entry line length, trading days either side of each buy"
+                aria-label="Entry line length, {weekly ? 'weeks' : 'trading days'} either side of each buy"
                 oninput={(e) => posEntryLength.set(Number(e.currentTarget.value))}
               />
               <div class="menu-scale"><span>1</span><span>5</span><span>10</span><span>20</span></div>
@@ -914,14 +964,14 @@
     <SkeletonCard height={dailyH} rows={0} />
   {:else if marketData?.ok}
     <SymbolChart
-      history={marketData.bars}
+      history={symbolChartBars}
       height={dailyH}
       {tradeMarkers}
       {focusRange}
       {selectedMarker}
       focusDate={selectedFocusDate}
-      bandRange={heldRange}
-      bandLabel="Held"
+      bandRange={chartHeldRange}
+      bandLabel={weekly ? null : "Held"}
       bandOnTop
       {entrySegments}
       entryLabels={$posEntryLabels}
@@ -1458,6 +1508,10 @@
   }
   /* Between the title and the headline: the length presets, then the
      ··· menu with the rest of the entry line settings. */
+  .tf-seg {
+    align-self: center;
+    flex: none;
+  }
   .entry-ctl {
     position: relative;
     margin-left: auto;
