@@ -14,6 +14,7 @@
     { href: "/positions/overview?reset=1", path: "/positions/overview", label: "Positions Overview" },
     { href: "/positions?filter=closed&groupBy=entry&reset=1", path: "/positions", label: "Positions" },
     { href: "/positions/open?reset=1", path: "/positions/open", label: "Open Positions" },
+    { href: "/positions/journal", path: "/positions/journal", label: "Positions Journal" },
     { href: "/history", path: "/history", label: "History" },
   ];
 
@@ -51,6 +52,11 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M2 6.5h12v6.5H2z" />
                 <path d="M6 6.5V4.8A1.3 1.3 0 0 1 7.3 3.5h1.4A1.3 1.3 0 0 1 10 4.8v1.7" />
+              </svg>
+            {:else if item.path === "/positions/journal"}
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 2.5h7.5v11H4.5a1.5 1.5 0 0 1-1.5-1.5V4a1.5 1.5 0 0 1 1.5-1.5z" />
+                <path d="M6 6h4M6 8.5h4" />
               </svg>
             {:else}
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">

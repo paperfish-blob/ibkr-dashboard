@@ -54,6 +54,12 @@
       icon: "M2 6.5h12v6.5H2zM6 6.5V4.8A1.3 1.3 0 0 1 7.3 3.5h1.4A1.3 1.3 0 0 1 10 4.8v1.7",
     },
     {
+      label: "Positions Journal",
+      path: "/positions/journal",
+      keywords: ["positions journal", "journal", "tags", "notes", "setup", "mistakes", "plan"],
+      icon: "M4.5 2.5h7.5v11H4.5a1.5 1.5 0 0 1-1.5-1.5V4a1.5 1.5 0 0 1 1.5-1.5zM6 6h4M6 8.5h4",
+    },
+    {
       label: "History",
       path: "/history",
       keywords: ["history", "downloads", "flex", "statement", "sync"],

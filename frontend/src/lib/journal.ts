@@ -1,7 +1,8 @@
 /**
  * The journal -- tags and a note on each position -- as one store shared by
  * the side panel's Journal card, the Positions table's Journal column and
- * the Filters popover's Journal tags section. Loaded once per page visit,
+ * the Filters popover's Journal tags section, and the Positions Journal
+ * page's tag settings. Loaded once per page visit,
  * written back entry by entry through /api/journal (see journal.py).
  *
  * Changes land in the store first, so every view updates as you click or
@@ -9,7 +10,7 @@
  * can never let an older version of an entry overwrite a newer one.
  */
 
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { api, type JournalEntry, type JournalGroup, type JournalResponse, type JournalTag } from "./api";
 
 export const journal = writable<JournalResponse | null>(null);
@@ -91,16 +92,32 @@ export function setJournalEntry(key: string, tags: string[], note: string): Prom
   return run;
 }
 
+/** Run one change to the tags or groups and swap in the journal it
+ *  returns. Queued behind any entry save still going out, so the journal
+ *  that comes back already has it. Resolves to null, or the server's
+ *  reason for refusing. */
+export function changeJournal(call: () => Promise<JournalResponse>): Promise<string | null> {
+  const run = chain.then(async () => {
+    try {
+      journal.set(await call());
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "Couldn't save the change";
+    }
+  });
+  chain = run;
+  return run;
+}
+
 /** Add a tag to a group (or find the one it already has by that name), so
  *  it's offered on every position. Resolves to the tag, or null on failure. */
 export async function addJournalTag(groupId: string, name: string): Promise<JournalTag | null> {
-  try {
-    const groups = await api.addJournalTag(groupId, name);
-    journal.update((j) => (j ? { ...j, groups } : j));
-    const wanted = name.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-    return groups.find((g) => g.id === groupId)?.tags.find((t) => t.name.toLowerCase() === wanted) ?? null;
-  } catch {
+  const err = await changeJournal(() => api.addJournalTag(groupId, name));
+  if (err) {
     journalSave.set("error");
     return null;
   }
+  const wanted = name.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  const group = get(journal)?.groups.find((g) => g.id === groupId);
+  return group?.tags.find((t) => t.name.toLowerCase() === wanted) ?? null;
 }

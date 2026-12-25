@@ -260,7 +260,7 @@
     {#if entry}
       <span class="jcell">
         {#each tags.slice(0, JOURNAL_CHIPS) as t (t.tag.id)}
-          <span class="jtag {t.group.id}" title="{t.group.name}: {t.tag.name}">{t.tag.name}</span>
+          <span class="jtag" style:--c={t.tag.color || null} title="{t.group.name}: {t.tag.name}">{t.tag.name}</span>
         {/each}
         {#if tags.length > JOURNAL_CHIPS}
           <span class="jmore" title={tags.slice(JOURNAL_CHIPS).map((t) => `${t.group.name}: ${t.tag.name}`).join("\n")}
@@ -752,20 +752,14 @@
     font-weight: var(--weight-medium);
     padding: 2px 7px;
     border-radius: var(--radius-pill);
-    background: var(--accent-bg);
-    color: var(--accent);
+    /* The tag's own colour, tinted; darkened for the text so light ones
+       (amber) stay readable. */
+    background: color-mix(in srgb, var(--c, var(--accent)) 13%, transparent);
+    color: color-mix(in srgb, var(--c, var(--accent)) 78%, #000);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 120px;
-  }
-  .jtag.mistakes {
-    background: var(--dn-bg);
-    color: var(--dn);
-  }
-  .jtag.plan {
-    background: var(--surface-06);
-    color: var(--dim-70);
   }
   .jmore {
     font-size: var(--text-2xs);

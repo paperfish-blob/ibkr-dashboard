@@ -3,7 +3,8 @@
    * The Filters popover's journal section: every tag, by group, with how
    * many of the positions the other filters keep carry it. Picking tags
    * keeps positions with any of them; "Untagged only" keeps those with
-   * none instead (the two don't mix).
+   * none instead (the two don't mix). An archived tag shows only while
+   * some position has it, or it's picked.
    */
   import type { JournalGroup } from "$lib/api";
   import { UNTAGGED } from "$lib/stores";
@@ -19,6 +20,9 @@
 
   const untaggedOnly = $derived(value.includes(UNTAGGED));
 
+  const shown = (g: JournalGroup) =>
+    g.tags.filter((t) => !t.archived || (counts.get(t.id) ?? 0) > 0 || value.includes(t.id));
+
   function toggle(id: string) {
     const picked = value.filter((t) => t !== UNTAGGED);
     onChange(picked.includes(id) ? picked.filter((t) => t !== id) : [...picked, id]);
@@ -27,15 +31,17 @@
 
 <div class="jf">
   {#each groups as g (g.id)}
-    {#if g.tags.length}
+    {#if shown(g).length}
       <div class="jrow">
         <span class="jl">{g.name}</span>
         <span class="chips">
-          {#each g.tags as t (t.id)}
+          {#each shown(g) as t (t.id)}
             {@const n = counts.get(t.id) ?? 0}
             <button
               type="button"
-              class="chip {g.id}"
+              class="chip"
+              style:--c={t.color || null}
+              title={t.meaning || undefined}
               class:active={value.includes(t.id)}
               class:none={n === 0 && !value.includes(t.id)}
               aria-pressed={value.includes(t.id)}
@@ -104,13 +110,9 @@
     color: var(--dim-35);
   }
   .chip.active {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--c, var(--accent));
+    border-color: var(--c, var(--accent));
     color: var(--on-ink);
-  }
-  .chip.mistakes.active {
-    background: var(--dn);
-    border-color: var(--dn);
   }
   .n {
     margin-left: 5px;

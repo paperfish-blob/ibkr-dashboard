@@ -330,15 +330,22 @@ class JournalTag(BaseModel):
     """One tag a position's journal can carry, e.g. Breakout. `id` is what
     entries store: "t" and a number from the journal's counter, never
     reused and never derived from the name or group -- so a tag can be
-    renamed or moved and every position that has it keeps it."""
+    renamed or moved and every position that has it keeps it. An archived
+    tag isn't offered on new positions but stays on the ones that have it."""
 
     id: str
     name: str
+    color: str = ""
+    meaning: str = ""
+    archived: bool = False
 
 
 class JournalGroup(BaseModel):
-    """A row of tags in the Journal card -- Setup, Mistakes, Plan. `pick`:
-    "one" allows a single tag from the group per position, "any" several."""
+    """A row of tags in the Journal card -- Setup, Mistakes, Plan. `id` is
+    "g" and a number, like a tag's. `pick`: "one" allows a single tag from
+    the group per position, "any" several. A pick-one group with a `hint`
+    ("followed it?") shows its tags as a row of buttons with the hint
+    beside it, rather than as chips."""
 
     id: str
     name: str
@@ -355,19 +362,28 @@ class JournalEntry(BaseModel):
     updated_at: datetime | None = None
 
 
-class JournalResponse(BaseModel):
-    """What GET /api/journal returns. `entries` is keyed by position key --
+class JournalData(BaseModel):
+    """The groups, and the entries keyed by position key --
     symbol|direction|open date|open time, see the frontend's journalKey."""
 
     groups: list[JournalGroup]
     entries: dict[str, JournalEntry]
 
 
-class JournalFile(JournalResponse):
-    """data/journal.json as stored: what GET /api/journal returns, plus the
-    number the next new tag takes (t<next_tag>)."""
+class JournalResponse(JournalData):
+    """What GET /api/journal (and every change to the tags) returns, plus
+    the colours a tag can take."""
 
+    palette: list[str] = []
+
+
+class JournalFile(JournalData):
+    """data/journal.json as stored, with the numbers the next new tag and
+    group take (t<next_tag>, g<next_group>)."""
+
+    version: int
     next_tag: int
+    next_group: int
 
 
 class JournalEntryRequest(BaseModel):
@@ -380,7 +396,51 @@ class JournalEntryRequest(BaseModel):
 
 
 class JournalTagRequest(BaseModel):
-    """What POST /api/journal/tags takes: a new tag for one group."""
+    """What POST /api/journal/tags takes: a new tag for one group. A blank
+    colour picks one the group isn't using yet."""
 
     group: str
     name: str = Field(min_length=1, max_length=40)
+    color: str = ""
+    meaning: str = Field(default="", max_length=120)
+
+
+class JournalTagUpdate(BaseModel):
+    """What PATCH /api/journal/tags/{id} takes: only the fields given change.
+    `group` moves the tag to another group."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=40)
+    color: str | None = None
+    meaning: str | None = Field(default=None, max_length=120)
+    group: str | None = None
+    archived: bool | None = None
+
+
+class JournalMergeRequest(BaseModel):
+    """What POST /api/journal/tags/{id}/merge takes: the tag of the same
+    group to fold it into."""
+
+    into: str
+
+
+class JournalOrderRequest(BaseModel):
+    """What PUT /api/journal/groups/{id}/order takes: all of the group's tag
+    ids, in their new order."""
+
+    ids: list[str] = Field(max_length=200)
+
+
+class JournalGroupRequest(BaseModel):
+    """What POST /api/journal/groups takes."""
+
+    name: str = Field(min_length=1, max_length=30)
+    pick: Literal["one", "any"] = "any"
+    hint: str = Field(default="", max_length=40)
+
+
+class JournalGroupUpdate(BaseModel):
+    """What PATCH /api/journal/groups/{id} takes: only the fields given change."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=30)
+    pick: Literal["one", "any"] | None = None
+    hint: str | None = Field(default=None, max_length=40)

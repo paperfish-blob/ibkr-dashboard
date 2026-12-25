@@ -275,19 +275,45 @@ note icon whose tooltip is the start of the note. The Filters popover's
 **Journal tags** section keeps positions with any of the picked tags, or
 with no tags at all.
 
+### The Positions Journal page
+
+**Positions Journal** in the nav (or **Edit tags** on the card) is where the
+tags are set up. It lists every tag in one table, grouped, with how the
+positions you tagged did in the selected year: how many, the win rate
+among the closed ones, and realized P&L. **View →** opens Positions
+filtered to that tag.
+
+- Click a tag to edit it in the drawer: name, group, colour, and a
+  meaning (shown when you hover the tag). Drag rows, or use ↑ ↓, to
+  reorder a group.
+- **Archive** hides a tag from the Journal card and the filter, but keeps
+  it on the positions that already have it. **Restore** brings it back.
+- **Merge into** folds a tag into another of its group: every position that
+  had it gets the other tag instead. Use it for duplicates like "Chase" and
+  "Chased".
+- **Delete** is only offered for a tag no position has; one in use is
+  archived or merged instead, so no position loses a tag silently.
+- A group's pencil edits the group: its name, **Pick one** or **Pick any**,
+  and a hint. A pick-one group with a hint (like Plan's "followed it?")
+  shows its tags as a row of buttons. Switching a group to Pick one waits
+  until no position has two of its tags. **+ New group** adds one, e.g.
+  Market or Emotion.
+
+### Where it's kept
+
 Everything is saved in one file, `data/journal.json`, through this
 project's own API. Git ignores the file, so it stays on this machine. It's
 kept apart from `.cache/`, so clearing the Flex cache never deletes a note.
 The file doesn't exist until the first save; until then the default tags
 are used.
 
-Tags are numbered `t1`, `t2`, … from a counter kept in the file
-(`next_tag`). A number is never reused, and it isn't built from the tag's
-name or group. So renaming a tag, moving it to another group, or deleting it
-and later adding one with the same name never changes what an old entry
-points at. A file from before this, with ids like `setup.breakout`, is
-converted the first time it's read, and the original is kept beside it as
-`journal.before-tag-ids.json`.
+Tags are numbered `t1`, `t2`, … and groups `g1`, `g2`, … from counters kept
+in the file (`next_tag`, `next_group`). A number is never reused, and it
+isn't built from a name. So renaming a tag or group, moving a tag to
+another group, or deleting one and later adding another by the same name
+never changes what an old entry points at. A file from an older version
+(ids like `setup.breakout`, no colours) is upgraded the first time it's
+read, and the original is kept beside it as `journal.before-upgrade.json`.
 
 IBKR gives positions no id, so each entry is keyed by symbol, direction,
 and the first entry's date and time. A position keeps its entry when it
@@ -295,9 +321,19 @@ closes, and when the Flex statement is fetched again.
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/journal` | the tag groups and every entry |
+| `GET /api/journal` | the groups, every entry, and the tag colours |
 | `PUT /api/journal/entry` | save one position's `{key, tags, note}`; no tags and a blank note removes the entry |
-| `POST /api/journal/tags` | add a tag to a group: `{group, name}` |
+| `POST /api/journal/tags` | add a tag: `{group, name, color?, meaning?}` |
+| `PATCH /api/journal/tags/{id}` | change a tag's `name`, `color`, `meaning`, `group` or `archived` |
+| `DELETE /api/journal/tags/{id}` | delete a tag; 409 while a position has it |
+| `POST /api/journal/tags/{id}/merge` | fold it `{into}` another tag of its group |
+| `PUT /api/journal/groups/{id}/order` | reorder a group's tags: `{ids}` |
+| `POST /api/journal/groups` | add a group: `{name, pick, hint?}` |
+| `PATCH /api/journal/groups/{id}` | change a group's `name`, `pick` or `hint` |
+| `DELETE /api/journal/groups/{id}` | delete a group and its tags; 409 while a position has one of them |
+
+Each change to the tags or groups returns the whole journal as it now
+stands.
 
 ## Verifying the numbers
 
@@ -362,6 +398,7 @@ frontend/
   src/lib/components/             PageHeader, SegToggle, ledger, chart, badges
   src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
+  src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
 ```
 

@@ -6,7 +6,8 @@
    * full page both have it.
    *
    * A tag added here with "+ tag" joins its group for good, so it's offered
-   * on every position after. A group with a hint (Plan: "followed it?") is
+   * on every position after. The tags themselves are set up on the
+   * Positions Journal page ("Edit tags"). A group with a hint (Plan: "followed it?") is
    * a fixed set of answers, drawn as a segmented control with no "+ tag".
    */
   import { onDestroy, untrack } from "svelte";
@@ -28,6 +29,10 @@
   let { position }: Props = $props();
 
   void ensureJournal();
+
+  // An archived tag isn't offered, unless this position already has it --
+  // then it shows (on), so it can still be taken off.
+  const shown = (g: JournalGroup) => g.tags.filter((t) => !t.archived || entry.tags.includes(t.id));
 
   const key = $derived(journalKey(position));
   const entry = $derived(entryOf($journal, key));
@@ -125,8 +130,11 @@
 <div class="jhead">
   <span class="jtitle">Journal</span>
   {#if $journal}
-    <span class="status {status}" aria-live="polite">
-      <span class="sdot"></span>{status === "error" ? "Couldn't save" : status === "saving" ? "Saving…" : "Saved"}
+    <span class="jright">
+      <span class="status {status}" aria-live="polite">
+        <span class="sdot"></span>{status === "error" ? "Couldn't save" : status === "saving" ? "Saving…" : "Saved"}
+      </span>
+      <a class="edit" href="/positions/journal" title="Set up the tags on the Positions Journal page">Edit tags</a>
     </span>
   {/if}
 </div>
@@ -143,18 +151,27 @@
         <span class="jc">
           {#if g.hint}
             <span class="seg" role="group" aria-label={g.name}>
-              {#each g.tags as t (t.id)}
-                <button type="button" class:on={entry.tags.includes(t.id)} aria-pressed={entry.tags.includes(t.id)} onclick={() => pick(t.id)}>
+              {#each shown(g) as t (t.id)}
+                <button
+                  type="button"
+                  style:--c={t.color || null}
+                  class:on={entry.tags.includes(t.id)}
+                  aria-pressed={entry.tags.includes(t.id)}
+                  title={t.meaning || undefined}
+                  onclick={() => pick(t.id)}
+                >
                   {t.name}
                 </button>
               {/each}
             </span>
             <span class="jhint">{g.hint}</span>
           {:else}
-            {#each g.tags as t (t.id)}
+            {#each shown(g) as t (t.id)}
               <button
                 type="button"
-                class="tchip {g.id}"
+                class="tchip"
+                style:--c={t.color || null}
+                title={t.meaning || undefined}
                 class:on={entry.tags.includes(t.id)}
                 aria-pressed={entry.tags.includes(t.id)}
                 onclick={() => pick(t.id)}>{t.name}</button
@@ -202,6 +219,15 @@
   .jtitle {
     font-size: var(--text-sm);
     font-weight: var(--weight-bold);
+  }
+  .jright {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .edit {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
   }
   .status {
     display: inline-flex;
@@ -274,14 +300,11 @@
   .tchip:hover {
     border-color: var(--accent);
   }
+  /* A tag's own colour (from the Positions Journal page) when picked. */
   .tchip.on {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--c, var(--accent));
+    border-color: var(--c, var(--accent));
     color: var(--on-ink);
-  }
-  .tchip.mistakes.on {
-    background: var(--dn);
-    border-color: var(--dn);
   }
   .tchip.add {
     border-style: dashed;
@@ -317,7 +340,7 @@
     border-left: none;
   }
   .seg button.on {
-    background: var(--ink);
+    background: var(--c, var(--ink));
     color: var(--on-ink);
   }
   .jhint {

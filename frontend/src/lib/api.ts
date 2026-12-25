@@ -315,15 +315,22 @@ export interface PriceChangeResponse {
   error: string;
 }
 
-/** A tag a position's journal can carry. Entries store `id`, so a rename
- *  keeps the positions that already have it. */
+/** A tag a position's journal can carry. Entries store `id` ("t" and a
+ *  number, never reused), so renaming or moving a tag keeps the positions
+ *  that have it. An archived tag isn't offered on new positions but stays
+ *  on the ones that have it. */
 export interface JournalTag {
   id: string;
   name: string;
+  color: string;
+  meaning: string;
+  archived: boolean;
 }
 
-/** A row of tags in the Journal card -- Setup, Mistakes, Plan. `pick`:
- *  "one" allows a single tag of the group per position, "any" several. */
+/** A row of tags in the Journal card -- Setup, Mistakes, Plan. `id` is "g"
+ *  and a number. `pick`: "one" allows a single tag of the group per
+ *  position, "any" several. A pick-one group with a `hint` shows its tags
+ *  as a row of buttons with the hint beside it. */
 export interface JournalGroup {
   id: string;
   name: string;
@@ -338,10 +345,27 @@ export interface JournalEntry {
   updated_at: IsoDateTime | null;
 }
 
-/** What GET /api/journal returns. `entries` is keyed by journalKey. */
+/** What GET /api/journal (and every change to the tags) returns.
+ *  `entries` is keyed by journalKey; `palette` is the colours a tag can
+ *  take. */
 export interface JournalResponse {
   groups: JournalGroup[];
   entries: Record<string, JournalEntry>;
+  palette: string[];
+}
+
+export interface JournalTagPatch {
+  name?: string;
+  color?: string;
+  meaning?: string;
+  group?: string;
+  archived?: boolean;
+}
+
+export interface JournalGroupPatch {
+  name?: string;
+  pick?: "one" | "any";
+  hint?: string;
 }
 
 /** The key a position's journal entry is kept under: what stays the same
@@ -355,6 +379,28 @@ const BASE = "";
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${path}`);
+  return res.json() as Promise<T>;
+}
+
+/** For changes whose refusal the page shows: throws the server's own
+ *  reason (FastAPI's `detail`), e.g. "3 positions have Chased: archive it,
+ *  or merge it into another tag". */
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const err = (await res.json()) as { detail?: unknown };
+      detail = typeof err.detail === "string" ? err.detail : "";
+    } catch {
+      // not JSON -- fall back to the status line
+    }
+    throw new Error(detail || `${res.status} ${res.statusText}`);
+  }
   return res.json() as Promise<T>;
 }
 
@@ -406,8 +452,24 @@ export const api = {
   /** Null back means that left the entry empty, and it was removed. */
   saveJournalEntry: (key: string, tags: string[], note: string): Promise<JournalEntry | null> =>
     put<JournalEntry | null>("/api/journal/entry", { key, tags, note }),
-  addJournalTag: (group: string, name: string): Promise<JournalGroup[]> =>
-    post<JournalGroup[]>("/api/journal/tags", { group, name }),
+  // Changes to the tags and groups: each returns the whole journal as it
+  // now stands.
+  addJournalTag: (group: string, name: string, color = "", meaning = ""): Promise<JournalResponse> =>
+    send<JournalResponse>("POST", "/api/journal/tags", { group, name, color, meaning }),
+  updateJournalTag: (id: string, patch: JournalTagPatch): Promise<JournalResponse> =>
+    send<JournalResponse>("PATCH", `/api/journal/tags/${encodeURIComponent(id)}`, patch),
+  deleteJournalTag: (id: string): Promise<JournalResponse> =>
+    send<JournalResponse>("DELETE", `/api/journal/tags/${encodeURIComponent(id)}`),
+  mergeJournalTag: (id: string, into: string): Promise<JournalResponse> =>
+    send<JournalResponse>("POST", `/api/journal/tags/${encodeURIComponent(id)}/merge`, { into }),
+  reorderJournalTags: (group: string, ids: string[]): Promise<JournalResponse> =>
+    send<JournalResponse>("PUT", `/api/journal/groups/${encodeURIComponent(group)}/order`, { ids }),
+  addJournalGroup: (name: string, pick: "one" | "any", hint = ""): Promise<JournalResponse> =>
+    send<JournalResponse>("POST", "/api/journal/groups", { name, pick, hint }),
+  updateJournalGroup: (id: string, patch: JournalGroupPatch): Promise<JournalResponse> =>
+    send<JournalResponse>("PATCH", `/api/journal/groups/${encodeURIComponent(id)}`, patch),
+  deleteJournalGroup: (id: string): Promise<JournalResponse> =>
+    send<JournalResponse>("DELETE", `/api/journal/groups/${encodeURIComponent(id)}`),
   /** `started` is false when a download is already running -- only one runs
    *  at a time, and the message says which year holds the slot. */
   downloadYear: (year: number): Promise<{ started: boolean; message: string }> =>

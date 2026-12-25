@@ -22,9 +22,13 @@ from .models import (
     FlexResult,
     JournalEntry,
     JournalEntryRequest,
-    JournalGroup,
+    JournalGroupRequest,
+    JournalGroupUpdate,
+    JournalMergeRequest,
+    JournalOrderRequest,
     JournalResponse,
     JournalTagRequest,
+    JournalTagUpdate,
     MarketDataResult,
     PnLResponse,
     PositionsResponse,
@@ -141,9 +145,18 @@ async def post_price_change(body: PriceChangeRequest):
     return await price_change.changes(body.items, body.days)
 
 
+def _journal(call, *args, **kwargs):
+    """Runs a journal change, turning a refusal into its HTTP status."""
+    try:
+        return call(*args, **kwargs)
+    except journal.JournalError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from e
+
+
 @app.get("/api/journal", response_model=JournalResponse)
 async def get_journal():
-    """Every journal entry, plus the tag groups -- see journal.py."""
+    """Every journal entry, the tag groups, and the tag colours -- see
+    journal.py."""
     return journal.read()
 
 
@@ -151,19 +164,53 @@ async def get_journal():
 async def put_journal_entry(body: JournalEntryRequest):
     """Save one position's tags and note. Returns null when that left it
     empty, which removes it."""
-    try:
-        return journal.save_entry(body.key, body.tags, body.note)
-    except journal.JournalError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+    return _journal(journal.save_entry, body.key, body.tags, body.note)
 
 
-@app.post("/api/journal/tags", response_model=list[JournalGroup])
+# Every change to the tags and groups returns the whole journal as it now
+# stands, so the page just swaps it in.
+
+
+@app.post("/api/journal/tags", response_model=JournalResponse)
 async def post_journal_tag(body: JournalTagRequest):
-    """Add a tag to a group; returns the groups as they now stand."""
-    try:
-        return journal.add_tag(body.group, body.name)
-    except journal.JournalError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+    return _journal(journal.add_tag, body.group, body.name, body.color, body.meaning)
+
+
+@app.patch("/api/journal/tags/{tag_id}", response_model=JournalResponse)
+async def patch_journal_tag(tag_id: str, body: JournalTagUpdate):
+    return _journal(journal.update_tag, tag_id, **body.model_dump(exclude_unset=True))
+
+
+@app.delete("/api/journal/tags/{tag_id}", response_model=JournalResponse)
+async def delete_journal_tag(tag_id: str):
+    """409 while a position carries it -- archive or merge it instead."""
+    return _journal(journal.delete_tag, tag_id)
+
+
+@app.post("/api/journal/tags/{tag_id}/merge", response_model=JournalResponse)
+async def merge_journal_tag(tag_id: str, body: JournalMergeRequest):
+    return _journal(journal.merge_tag, tag_id, body.into)
+
+
+@app.put("/api/journal/groups/{group_id}/order", response_model=JournalResponse)
+async def put_journal_order(group_id: str, body: JournalOrderRequest):
+    return _journal(journal.reorder_tags, group_id, body.ids)
+
+
+@app.post("/api/journal/groups", response_model=JournalResponse)
+async def post_journal_group(body: JournalGroupRequest):
+    return _journal(journal.add_group, body.name, body.pick, body.hint)
+
+
+@app.patch("/api/journal/groups/{group_id}", response_model=JournalResponse)
+async def patch_journal_group(group_id: str, body: JournalGroupUpdate):
+    return _journal(journal.update_group, group_id, **body.model_dump(exclude_unset=True))
+
+
+@app.delete("/api/journal/groups/{group_id}", response_model=JournalResponse)
+async def delete_journal_group(group_id: str):
+    """409 while a position carries one of its tags."""
+    return _journal(journal.delete_group, group_id)
 
 
 @app.get("/api/breadth/status", response_model=BreadthStatus)
