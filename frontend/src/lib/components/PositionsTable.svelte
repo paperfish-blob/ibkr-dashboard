@@ -82,8 +82,8 @@
   import { ensureJournal, journal, tagIndex } from "$lib/journal";
   import { posBreadthMode, type BreadthMode, type PosGroupBy } from "$lib/stores";
   import { breadthLookups } from "$lib/breadth";
-  import { breadthLevelColor } from "$lib/breadthZones";
   import SegToggle from "./SegToggle.svelte";
+  import BreadthReading from "./BreadthReading.svelte";
 
   interface Props {
     positions: Position[];
@@ -282,7 +282,6 @@
 {/snippet}
 
 {#snippet breadthCell(v: number | null, day: string, onDay: boolean)}
-  {@const color = v === null ? null : breadthLevelColor(v)}
   <td
     class="num abv-cell"
     class:on-day={onDay}
@@ -291,11 +290,7 @@
     {#if v === null}
       <span class="dash">{EM_DASH}</span>
     {:else}
-      <span class="abv-dot" style:background={color ?? "var(--dim-20)"}></span><span
-        class="abv-val"
-        class:level={color !== null}
-        style:color>{v.toFixed(1)}%</span
-      >
+      <BreadthReading value={v} strong={onDay} />
     {/if}
   </td>
 {/snippet}
@@ -575,22 +570,6 @@
   td.abv-cell .dash {
     color: var(--dim-35);
   }
-  .abv-dot {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-right: 5px;
-    border-radius: 50%;
-    vertical-align: 1px;
-  }
-  .abv-val {
-    font-weight: var(--weight-medium);
-  }
-  .abv-val.level,
-  td.on-day .abv-val {
-    font-weight: var(--weight-semibold);
-  }
-
   .scroll {
     overflow-x: auto;
   }

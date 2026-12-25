@@ -206,6 +206,14 @@ The two strips under the side panel's QQQ chart show, for each trading day,
 the percentage of US stocks that closed above their own 50-day (ABV/50) and
 200-day (ABV/200) simple moving average.
 
+The side panel's **Transactions** card also shows each trading day's
+readings in its day rows, as `50 35.6%  200 44.6%`. These are taken at the
+close before that day, the same rule the Positions table's ABV/50 and
+ABV/200 columns use, because a day's own reading exists only after it
+closes. Days with a buy (Opened or Added) are outlined, so the market at
+each entry is easy to spot. Readings use the same colours as the table:
+orange for 20–30 and 70–80, green at 20 or below, and red at 80 or above.
+
 ### Where the data comes from
 
 The closes are read from **trading-dashboard's

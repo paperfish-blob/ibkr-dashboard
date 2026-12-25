@@ -25,7 +25,8 @@
     posEntryLength,
     type EntryLabels,
   } from "$lib/stores";
-  import { BREADTH_MAS } from "$lib/breadth";
+  import { BREADTH_MAS, breadthLookups } from "$lib/breadth";
+  import BreadthReading from "./BreadthReading.svelte";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
   import {
     fmtMoney,
@@ -38,6 +39,7 @@
     toneOf,
     EM_DASH,
     fmtDay,
+    fmtFullDate,
   } from "$lib/format";
   import { exitSummary, fmtPct, holdText, legColor, legTag, priceMovePct, sessionTag } from "$lib/positionStats";
   import {
@@ -1117,14 +1119,28 @@
       <span role="columnheader" class="r">Held</span>
     </div>
     {#each dayGroups as g (g.date)}
+      {@const abv50 = $breadthLookups.at50(g.date)}
+      {@const abv200 = $breadthLookups.at200(g.date)}
       <div class="tt-day" role="row">
         <span class="day-title">
           {dayTitle(g.date)}
           {#if g.tag}<span class="day-tag">{g.tag}</span>{/if}
         </span>
-        {#if g.hasExit}
-          <span class="day-pill {toneOf(g.pnl)}" title="P&L on {dayTitle(g.date)}">{money(g.pnl)}</span>
+        {#if abv50 !== null || abv200 !== null}
+          <span
+            class="day-abv"
+            class:entry={g.tag !== null}
+            title="ABV/50 and ABV/200 at the close before {fmtFullDate(g.date)}: the share of stocks above their 50- and 200-day averages"
+          >
+            {#if abv50 !== null}<span class="abv-ma">50</span><BreadthReading value={abv50} />{/if}
+            {#if abv200 !== null}<span class="abv-ma">200</span><BreadthReading value={abv200} />{/if}
+          </span>
         {/if}
+        <span class="day-pnl">
+          {#if g.hasExit}
+            <span class="day-pill {toneOf(g.pnl)}" title="P&L on {dayTitle(g.date)}">{money(g.pnl)}</span>
+          {/if}
+        </span>
       </div>
       {#each g.rows as r (r.tag)}
         {@const on = isSelected(r)}
@@ -2034,6 +2050,44 @@
     background: var(--accent-bg);
   }
   /* The day's P&L as a tinted pill. */
+  /* That morning's market: ABV/50 and ABV/200 at the close before the day,
+     as in the Positions table. Outlined on a day with entries. */
+  .day-abv {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    margin-left: auto;
+    padding: 1px 7px;
+    border: 1px solid var(--border-12);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+  }
+  .day-abv.entry {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  /* Fixed width so every day's readings line up, with a fixed slot for the
+     day's P&L after them, kept on days that sold nothing. */
+  .day-abv :global(.val) {
+    display: inline-block;
+    min-width: 3.4em;
+    text-align: right;
+  }
+  .day-pnl {
+    display: flex;
+    justify-content: flex-end;
+    flex: none;
+    min-width: 84px;
+  }
+  .abv-ma {
+    font-size: 9px;
+    font-weight: var(--weight-bold);
+    color: var(--dim-45);
+  }
+  .abv-ma:not(:first-child) {
+    margin-left: 5px;
+  }
   .day-pill {
     padding: 2px 8px;
     border-radius: var(--radius-pill);
