@@ -48,7 +48,8 @@ export function breadthBefore(r: BreadthHistoryResponse | null): (day: string) =
   };
 }
 
-function onlyWeekendBetween(older: string, newer: string): boolean {
+/** Nothing but a weekend between the two days (both left out). */
+export function onlyWeekendBetween(older: string, newer: string): boolean {
   const cursor = parseISODay(older);
   const end = parseISODay(newer);
   cursor.setDate(cursor.getDate() + 1);

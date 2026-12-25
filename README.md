@@ -242,8 +242,68 @@ has no colour.
 - The **Index MA Trend ⓘ** chip in the chart's legend opens the key: each
   colour, its rule, and how many of the loaded days it covers.
 - Hovering a day names its colour and why, under the legend.
-- More backgrounds can join the menu later: each is one entry in
+- More backgrounds can join the menu: each is one entry in
   `src/lib/chartBackgrounds.ts`.
+
+### Market Phases
+
+The other choice in the Background menu: a port of the "QQQ market phases"
+TradingView script, with its default settings (`src/lib/marketPhases.ts`).
+It splits the index into phases, and every day after MA 200 exists gets one.
+
+| Phase | When |
+|---|---|
+| Strong uptrend | Up move of 10%+ with 85%+ of its closes above EMA 20, ending above MA 200 |
+| Uptrend | Up move ending above MA 200 that isn't strong |
+| Rally below MA 200 | Up move ending under MA 200 |
+| Sideways | Closes within an 8% range for 30+ days, ending within 2% of where they began |
+| Pullback | Down move of less than 10% |
+| Correction | Down move of 10% to 20% |
+| Downtrend | Down move of 20%+ lasting more than 60 days |
+| Crash | Down move of 20%+ within 60 days |
+
+- A move of 8% on the closes ends one trend and starts the next. A trend
+  under 10 days folds into the move around it, unless it moved 20%.
+  Sideways stretches are cut out of the trends they sit in.
+- Each phase of 15 days or more carries its name, move and length along the
+  bottom of the chart, where there's room on screen for it. Zoom in to see
+  the names of the shorter ones.
+- The legend chip says which phase the index is in now, and its key starts
+  with it, for example "Now: Rally below MA 200, day 23, +12.1%". Hovering a
+  day shows its phase, which day of it, and the move since it began.
+- The phases are worked out again from the whole history each time, as in
+  TradingView, so the latest phase can still change. An uptrend still
+  running becomes a pullback once the index falls 8% from its top.
+- It always uses daily closes. On the weekly chart each week takes the phase
+  of its last day.
+
+### QQQ columns in the Positions table
+
+After ABV/50 and ABV/200, two columns show QQQ on the day each position was
+opened (`src/lib/qqqAtEntry.ts`), in the same colours and names as the
+chart backgrounds, whichever background the charts are set to.
+
+- **QQQ MA trend** is the Index MA Trend zone that day, or "No colour".
+  It only uses that day's averages, so it never changes later. "9/20 cross
+  above MA 50" shows as "9/20 × MA 50" to keep the column narrow.
+- **QQQ phase** is the Market Phase as it looked on the day: worked out
+  from QQQ's closes up to and including that day. When today's chart names
+  that day differently, a dot in that phase's colour follows it. For
+  example, an uptrend that turned out to be the start of a sideways
+  stretch, which is only known after 30 days.
+- Hovering a cell shows the detail. For the MA trend, its rule. For the
+  phase: which day of the phase it was and the move so far, then and as
+  drawn today, and the phase on the day you sold.
+- Both use one request for QQQ's daily bars, as far back as the server goes
+  (10 years), shared by the Positions and Positions Stats tables. A
+  carry-in, whose entry day isn't known, shows "—", as does a day QQQ has
+  no close for yet.
+
+To fit every column on a 1900px-wide screen, each cell is on one line:
+the Date and Exit Date cells read "Oct 12, 2026 Mon 09:41:39", with the
+time in the cell (there's no separate Time column), and the day rows
+keep the long form. On a narrower screen the table scrolls sideways, and
+Realized P&L stays pinned at its right edge.
 
 ## Searching the Positions table
 
@@ -507,7 +567,9 @@ frontend/
   src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
   src/lib/components/PositionsBrowser.svelte   the Positions table with its side panel, for any page
   src/lib/positionSearch.ts               the table's search: symbol, journal tags, note
-  src/lib/chartBackgrounds.ts            chart backgrounds (Index MA Trend) for the Background menu
+  src/lib/chartBackgrounds.ts            chart backgrounds (Index MA Trend, Market Phases) for the Background menu
+  src/lib/marketPhases.ts                Market Phases, ported from its TradingView script
+  src/lib/qqqAtEntry.ts                  QQQ's MA trend and phase on a day, for the table's QQQ columns
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram, with the Positions filters

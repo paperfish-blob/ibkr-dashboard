@@ -45,7 +45,8 @@
     APS_COLORS,
     PARABOLIC_COLORS,
   } from "$lib/indicators";
-  import { chartBackground, type BackgroundZone, type ChartBackgroundChoice } from "$lib/chartBackgrounds";
+  import { fmtShortDate } from "$lib/format";
+  import { chartBackground, fmtMove, type BackgroundZone, type ChartBackgroundChoice } from "$lib/chartBackgrounds";
 
   /** A buy to draw as a short dashed line at its own price. */
   interface EntrySegment {
@@ -106,6 +107,9 @@
      *  nothing. The legend then gets a chip that opens its key, and
      *  hovering a day names its colour. */
     background?: ChartBackgroundChoice;
+    /** The same prices as daily bars, when `history` is weekly: a daily
+     *  background (Market Phases) is worked out on these. */
+    dailyHistory?: OHLCVBar[];
     /** Absolute Price Strength columns along the bottom of the pane. */
     apsPane?: boolean;
     /** Climax ("C") and parabolic tier markers above the bars. */
@@ -169,6 +173,7 @@
     bandOnTop = false,
     referenceLine = null,
     background = "none",
+    dailyHistory,
     apsPane = true,
     extendedAlerts = true,
     showTimeAxis = true,
@@ -207,36 +212,146 @@
 
   const showAlerts = $derived(extendedAlerts);
 
-  // The background (lib/chartBackgrounds): each day's zone, for the hover
-  // readout, and whether its key is open from the legend's chip.
+  // The background (lib/chartBackgrounds), worked out when the chart
+  // builds. Per chart bar: its zone and, for a background made of
+  // stretches (Market Phases), which stretch it's in and which day of it.
+  interface SpanDay {
+    zone: BackgroundZone;
+    /** Day of the stretch (1 = its first) and its length, in days. */
+    day: number;
+    days: number;
+    /** % from the close before the stretch began to this day's. */
+    move: number;
+    from: string;
+    /** Still running: it reaches the last day loaded. */
+    open: boolean;
+  }
+  interface DayPaint {
+    zone: BackgroundZone | null;
+    span: SpanDay | null;
+  }
   const bg = $derived(chartBackground(background));
-  let zoneByTime = new Map<string, BackgroundZone>();
+  let paintByTime = new Map<string, DayPaint>();
+  /** The stretches long enough to be named: their first and last chart bar. */
+  let spanNames: { key: string; first: number; last: number; zone: BackgroundZone; text: string }[] = [];
+  let phaseLabels = $state<{ key: string; x: number; zone: BackgroundZone; text: string }[]>([]);
+  /** The stretch running today, for the chip and the key. */
+  let bgNow = $state.raw<SpanDay | null>(null);
+  let keyCounts = $state.raw<Map<string, number> | null>(null);
+  let keyNoun = $state("day");
   let hoverTime = $state<string | null>(null);
   let keyOpen = $state(false);
-  let keyCounts = $state.raw<Map<string, number> | null>(null);
-  const hoverZone = $derived.by(() => {
+  const hoverPaint = $derived.by(() => {
     if (!bg || hoverTime === null) return null;
     const bar = history.find((b) => b.time === hoverTime);
     if (!bar) return null;
-    return { bar, zone: zoneByTime.get(hoverTime) ?? null };
+    return { bar, ...(paintByTime.get(hoverTime) ?? { zone: null, span: null }) };
   });
   $effect(() => {
     if (!bg) keyOpen = false;
   });
-  function openKey() {
-    keyOpen = !keyOpen;
-    if (!keyOpen) return;
-    // How many of the loaded days each colour covers.
-    const m = new Map<string, number>();
-    for (const b of history) {
-      const k = zoneByTime.get(b.time)?.key ?? "";
-      m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    keyCounts = m;
-  }
   const noZoneDays = $derived(keyCounts?.get("") ?? 0);
+  const openKey = () => (keyOpen = !keyOpen);
   const fmtHoverDay = (iso: string) =>
     new Date(iso + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  const fmtShortDay = fmtShortDate;
+
+  /** Paints `bg` for `bars`: fills paintByTime, spanNames, bgNow and the
+   *  key's counts. A daily background on a weekly chart is worked out on
+   *  dailyHistory, and each week takes its last day's (a weekly bar is
+   *  dated by its week's last trading day). */
+  function paintBackground(bars: OHLCVBar[]) {
+    paintByTime = new Map();
+    spanNames = [];
+    bgNow = null;
+    keyCounts = null;
+    if (!bg) return;
+    const src = bg.daily && dailyHistory?.length ? dailyHistory : bars;
+    const weeklyChart = !!dailyHistory?.length && dailyHistory.length > bars.length * 1.5;
+    keyNoun = src === bars && weeklyChart ? "week" : "day";
+    const painted = bg.paint(src);
+    const byKey = new Map(bg.zones.map((z) => [z.key, z]));
+    const spanAt = new Array<number>(src.length).fill(-1);
+    painted.spans?.forEach((sp, k) => {
+      for (let i = sp.from; i <= sp.to; i++) spanAt[i] = k;
+    });
+    const bySrcTime = new Map<string, DayPaint>();
+    const counts = new Map<string, number>();
+    src.forEach((b, i) => {
+      const key = painted.zones[i];
+      const zone = key === undefined ? null : (byKey.get(key) ?? null);
+      counts.set(zone?.key ?? "", (counts.get(zone?.key ?? "") ?? 0) + 1);
+      let span: SpanDay | null = null;
+      const k = spanAt[i];
+      if (k >= 0 && zone) {
+        const sp = painted.spans![k];
+        const base = src[Math.max(0, sp.from - 1)].close;
+        span = {
+          zone,
+          day: i - sp.from + 1,
+          days: sp.to - sp.from + 1,
+          move: (b.close / base - 1) * 100,
+          from: src[sp.from].time,
+          open: sp.to === src.length - 1,
+        };
+      }
+      bySrcTime.set(b.time, { zone, span });
+    });
+    keyCounts = counts;
+    for (const b of bars) paintByTime.set(b.time, bySrcTime.get(b.time) ?? { zone: null, span: null });
+    const lastSrc = bySrcTime.get(src[src.length - 1].time);
+    if (lastSrc?.span?.open) bgNow = lastSrc.span;
+
+    // Names on the chart, for stretches of labelMinBars days or more.
+    const minDays = bg.labelMinBars;
+    if (!minDays || !painted.spans) return;
+    painted.spans.forEach((sp, k) => {
+      if (sp.to - sp.from + 1 < minDays) return;
+      const zone = byKey.get(sp.zone);
+      const fromT = src[sp.from].time;
+      const toT = src[sp.to].time;
+      const first = bars.findIndex((b) => b.time >= fromT);
+      let last = -1;
+      for (let j = bars.length - 1; j >= 0; j--) {
+        if (bars[j].time <= toT) {
+          last = j;
+          break;
+        }
+      }
+      if (!zone || first < 0 || last < first) return;
+      const move = (src[sp.to].close / src[Math.max(0, sp.from - 1)].close - 1) * 100;
+      spanNames.push({ key: `${k}`, first, last, zone, text: `${fmtMove(move)}, ${sp.to - sp.from + 1}d` });
+    });
+  }
+
+  /** Places the stretch names on what's on screen: centred on each
+   *  stretch's visible part, and only where that's wide enough to hold one. */
+  const LABEL_MIN_WIDTH = 86;
+  function updatePhaseLabels() {
+    if (!chart || !spanNames.length) {
+      phaseLabels = [];
+      return;
+    }
+    const ts = chart.timeScale();
+    const plotW = ts.width() || (container?.clientWidth ?? 0) - chart.priceScale("right").width();
+    const out: typeof phaseLabels = [];
+    for (const n of spanNames) {
+      // Each bar's centre, widened by half a bar either side to its edges.
+      const ca = ts.timeToCoordinate(history[n.first].time as unknown as Time);
+      const cb = ts.timeToCoordinate(history[n.last].time as unknown as Time);
+      if (ca === null || cb === null) continue;
+      const half = (ts.options().barSpacing ?? 6) / 2;
+      const a = Math.max(0, ca - half);
+      const b = Math.min(plotW, cb + half);
+      if (b - a < LABEL_MIN_WIDTH) continue;
+      out.push({ key: n.key, x: (a + b) / 2, zone: n.zone, text: n.text });
+    }
+    phaseLabels = out;
+  }
+  function updateOverlays() {
+    updateBand();
+    updatePhaseLabels();
+  }
 
   let container: HTMLDivElement | undefined = $state();
   let chart: IChartApi | null = null;
@@ -406,14 +521,8 @@
       },
     });
 
-    zoneByTime = new Map();
+    paintBackground(bars);
     if (bg) {
-      const byKey = new Map(bg.zones.map((z) => [z.key, z]));
-      const keys = bg.classify(bars);
-      bars.forEach((b, i) => {
-        const z = keys[i] === undefined ? undefined : byKey.get(keys[i]!);
-        if (z) zoneByTime.set(b.time, z);
-      });
       const series = chart.addHistogramSeries({
         priceScaleId: "background",
         priceLineVisible: false,
@@ -424,7 +533,7 @@
         bars.map((b) => ({
           time: b.time as unknown as Time,
           value: 1,
-          color: zoneByTime.get(b.time)?.color ?? "rgba(0,0,0,0)",
+          color: paintByTime.get(b.time)?.zone?.color ?? "rgba(0,0,0,0)",
         })),
       );
     }
@@ -619,7 +728,7 @@
       if (interacted && !programmatic) viewMoved = true;
     });
 
-    chart.timeScale().subscribeVisibleLogicalRangeChange(updateBand);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(updateOverlays);
     // The entry labels follow the price scale too, which re-fits to the new
     // window when this paints -- so they're placed after that paint.
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(updateEntryOverlay));
@@ -646,7 +755,7 @@
     resizeObs = new ResizeObserver(() => {
       if (container && chart) {
         chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
-        updateBand();
+        updateOverlays();
         requestAnimationFrame(updateEntryOverlay);
       }
     });
@@ -787,10 +896,10 @@
   $effect(() => {
     chartVersion;
     bandRange;
-    updateBand();
+    updateOverlays();
     // Coordinates aren't valid until the chart has painted once, and no
     // range-change event fires for that first layout.
-    const raf = requestAnimationFrame(() => requestAnimationFrame(updateBand));
+    const raf = requestAnimationFrame(() => requestAnimationFrame(updateOverlays));
     return () => cancelAnimationFrame(raf);
   });
 
@@ -960,16 +1069,30 @@
         <span class="bg-stripes" aria-hidden="true">
           {#each bg.zones as z (z.key)}<i style:background={z.swatch}></i>{/each}
         </span>
-        {bg.name}<span class="bg-i" aria-hidden="true">ⓘ</span>
+        {bg.name}
+        {#if bgNow}<span class="bg-now">Now <b style:color={bgNow.zone.ink}>{bgNow.zone.label}</b></span>{/if}
+        <span class="bg-i" aria-hidden="true">ⓘ</span>
       </button>
     {/if}
   </div>
-  {#if bg && hoverZone && !keyOpen}
+  {#if phaseLabels.length}
+    <div class="phase-labels" style="top:{height - (ownTimeAxis ? 26 : 0) - 34}px" aria-hidden="true">
+      {#each phaseLabels as l (l.key)}
+        <span style:left="{l.x}px" style:color={l.zone.ink}><b>{l.zone.label}</b>{l.text}</span>
+      {/each}
+    </div>
+  {/if}
+  {#if bg && hoverPaint && !keyOpen}
     <div class="bg-readout" aria-live="polite">
-      <em>{fmtHoverDay(hoverZone.bar.time)} · {hoverZone.bar.close.toFixed(2)}</em>
+      <em>{fmtHoverDay(hoverPaint.bar.time)} · {hoverPaint.bar.close.toFixed(2)}</em>
       <span class="bg-name">{bg.name} ·</span>
-      {#if hoverZone.zone}
-        <i style:background={hoverZone.zone.swatch}></i><b>{hoverZone.zone.label}</b><span>{hoverZone.zone.rule}</span>
+      {#if hoverPaint.span}
+        {@const sp = hoverPaint.span}
+        <i style:background={sp.zone.swatch}></i><b>{sp.zone.label}</b><span
+          >day {sp.day} of {sp.days}{sp.open ? " so far" : ""} · {fmtMove(sp.move)} since it began {fmtShortDay(sp.from)}</span
+        >
+      {:else if hoverPaint.zone}
+        <i style:background={hoverPaint.zone.swatch}></i><b>{hoverPaint.zone.label}</b><span>{hoverPaint.zone.rule}</span>
       {:else}
         <i class="none"></i><b>{bg.noZone.label}</b><span>{bg.noZone.rule}</span>
       {/if}
@@ -982,20 +1105,25 @@
         <button class="bg-key-x" aria-label="Close" onclick={() => (keyOpen = false)}>×</button>
       </div>
       <p>{bg.about}</p>
+      {#if bgNow}
+        <div class="bg-key-now" style:background={bgNow.zone.ink}>
+          Now: {bgNow.zone.label}, day {bgNow.day}, {fmtMove(bgNow.move)}
+        </div>
+      {/if}
       {#each bg.zones as z (z.key)}
         {@const n = keyCounts?.get(z.key) ?? 0}
         <div class="bg-key-row">
           <i style:background={z.swatch}></i>
           <div><b>{z.label}</b><span>{z.rule}</span></div>
-          <em>{n} day{n === 1 ? "" : "s"}</em>
+          <em>{n} {keyNoun}{n === 1 ? "" : "s"}</em>
         </div>
       {/each}
       <div class="bg-key-row">
         <i class="none"></i>
         <div><b>{bg.noZone.label}</b><span>{bg.noZone.rule}</span></div>
-        <em>{noZoneDays} day{noZoneDays === 1 ? "" : "s"}</em>
+        <em>{noZoneDays} {keyNoun}{noZoneDays === 1 ? "" : "s"}</em>
       </div>
-      <div class="bg-key-foot">Days of the {history.length} loaded. Change or turn off the background from the Background menu.</div>
+      <div class="bg-key-foot">{keyNoun === "week" ? "Weeks" : "Days"} of the {keyCounts ? [...keyCounts.values()].reduce((a, v) => a + v, 0) : 0} loaded. Change or turn off the background from the Background menu.</div>
     </div>
   {/if}
   {#if viewMoved}
@@ -1103,6 +1231,51 @@
   .bg-i {
     font-size: 10px;
     color: rgba(12, 13, 16, 0.4);
+  }
+  .bg-now {
+    display: inline-flex;
+    gap: 3px;
+    margin-left: 2px;
+    padding-left: 6px;
+    border-left: 1px solid rgba(12, 13, 16, 0.14);
+    color: rgba(12, 13, 16, 0.55);
+    font-weight: var(--weight-medium);
+  }
+  .bg-now b {
+    font-weight: var(--weight-bold, 700);
+  }
+  .bg-key-now {
+    margin: 0 0 6px;
+    padding: 5px 9px;
+    border-radius: 7px;
+    color: #fff;
+    font-weight: var(--weight-semibold);
+  }
+  /* Stretch names along the bottom of the plot: above the canvases, under
+     the legend and key; never takes the pointer. */
+  .phase-labels {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 30px;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .phase-labels span {
+    position: absolute;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: var(--text-2xs);
+    line-height: 1.25;
+    white-space: nowrap;
+    text-shadow:
+      0 0 3px #fff,
+      0 0 3px #fff;
+  }
+  .phase-labels b {
+    font-weight: var(--weight-bold, 700);
   }
   .bg-readout {
     position: absolute;

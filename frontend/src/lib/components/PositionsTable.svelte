@@ -70,6 +70,7 @@
     fmtMoney,
     fmtPriceLike,
     fmtQty,
+    fmtShortDate,
     grossAmount,
     num,
     parseISODay,
@@ -84,6 +85,8 @@
   import { breadthLookups } from "$lib/breadth";
   import SegToggle from "./SegToggle.svelte";
   import BreadthReading from "./BreadthReading.svelte";
+  import QqqCells from "./QqqCells.svelte";
+  import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { hasMatch, highlight, noteExcerpt, searchWords } from "$lib/positionSearch";
   import { fmtR, fmtReturn, positionReturn } from "$lib/positionReturn";
 
@@ -125,8 +128,12 @@
     oneR = null,
   }: Props = $props();
   const showR = $derived(oneR !== null && oneR > 0);
-  /** Columns between Pos % / breadth and Realized P&L: Return and R. */
-  const extraCols = $derived((showReturn ? 1 : 0) + (showR ? 1 : 0));
+  /** QQQ's MA trend and market phase on the entry day (lib/qqqAtEntry),
+   *  after the breadth columns, once QQQ has loaded. */
+  const showQqq = $derived($qqqAtEntry.ok);
+  /** Columns between Pos % / breadth and Realized P&L: the two QQQ
+   *  columns, Return and R. */
+  const extraCols = $derived((showQqq ? 2 : 0) + (showReturn ? 1 : 0) + (showR ? 1 : 0));
 
   const words = $derived(searchWords(search));
   const searching = $derived(words.length > 0);
@@ -223,7 +230,7 @@
 
   /** Symbol, Journal, Status, Side, Qty + Price/Amount/Comm./Order ID +
    *  Realized P&L etc., and the two breadth columns when they're shown. */
-  const totalCols = $derived((showBreadth ? 18 : 16) + extraCols);
+  const totalCols = $derived((showBreadth ? 17 : 15) + extraCols);
   /** The day band spans everything left of its count, breadth and total
    *  cells. */
   const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2) - extraCols);
@@ -435,7 +442,6 @@
               <th>Status</th>
               <th class="num">Exits #</th>
               <th>Date</th>
-              <th>Time</th>
               <th>Order ID</th>
               <th>Side</th>
               <th class="num">Qty</th>
@@ -448,13 +454,17 @@
                 <th class="num abv" title="% of US stocks above their 50-day average, at the close before entry">ABV/50</th>
                 <th class="num abv" title="% of US stocks above their 200-day average, at the close before entry">ABV/200</th>
               {/if}
+              {#if showQqq}
+                <th class="qqq" title="QQQ's Index MA Trend on the entry day: from that day's averages, so it never changes later">QQQ MA trend</th>
+                <th class="qqq" title="QQQ's Market Phase on the entry day, as it looked then; a dot in another phase's colour when today's chart names it differently">QQQ phase</th>
+              {/if}
               {#if showReturn}
                 <th class="num" title="Realized P&amp;L as a % of what the position cost to open">Return</th>
               {/if}
               {#if showR}
                 <th class="num" title="Realized P&amp;L ÷ 1R ({fmtPriceLike(oneR ?? 0, currency)}, the average loss)">R</th>
               {/if}
-              <th class="num">Realized P&amp;L</th>
+              <th class="num pin">Realized P&amp;L</th>
             </tr>
           </thead>
           <tbody>
@@ -475,9 +485,10 @@
                     <td class="abv-cell"></td>
                   {/if}
                 {/if}
+                {#if showQqq}<td class="qqq-gap"></td><td class="qqq-gap"></td>{/if}
                 {#if showReturn}<td></td>{/if}
                 {#if showR}<td></td>{/if}
-                <td class="day-total num {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
+                <td class="day-total num pin {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
               </tr>
 
             {#each group.rows as { p, i } (p.symbol + (p.open_date ?? "") + p.open_time + (p.exit_date ?? "") + p.direction + i)}
@@ -525,11 +536,11 @@
                   </span>
                 </td>
                 <td class="num">{p.exit_count || EM_DASH}</td>
-                <td class="full-date">
-                  {p.open_date ? fmtFullDate(p.open_date) : EM_DASH}
+                <td class="full-date {p.open_date ? '' : 'dash'}">
+                  {p.open_date ? fmtShortDate(p.open_date) : EM_DASH}
                   {#if p.open_date}<span class="wd-abbr">{weekdayAbbr(p.open_date)}</span>{/if}
+                  {#if p.open_time}<span class="wd-abbr">{p.open_time}</span>{/if}
                 </td>
-                <td class="dim">{p.open_time || EM_DASH}</td>
                 <td class="num dash">{EM_DASH}</td>
                 <td>
                   <span class="dir {p.direction}">{p.direction.toUpperCase()}</span>
@@ -539,7 +550,7 @@
                 <td class="num">{entryAmount !== null ? fmtPriceLike(entryAmount, currency, 2) : EM_DASH}</td>
                 <td class="num dim">{num(p.commission) !== 0 ? fmtPriceLike(Math.abs(num(p.commission)), currency, 2) : EM_DASH}</td>
                 <td class="full-date {p.exit_date ? '' : 'dash'}">
-                  {p.exit_date ? fmtFullDate(p.exit_date) : EM_DASH}
+                  {p.exit_date ? fmtShortDate(p.exit_date) : EM_DASH}
                   {#if p.exit_date}<span class="wd-abbr">{weekdayAbbr(p.exit_date)}</span>{/if}
                   {#if exitTime(p)}<span class="wd-abbr">{exitTime(p)}</span>{/if}
                 </td>
@@ -553,6 +564,7 @@
                     <td class="abv-cell"></td>
                   {/if}
                 {/if}
+                {#if showQqq}<QqqCells openDate={p.open_date} exitDate={p.exit_date} />{/if}
                 {#if showReturn}
                   {@const ret = positionReturn(p)}
                   <td class="num ret {ret === null ? 'dash' : toneOf(ret)}">{ret === null ? EM_DASH : fmtReturn(ret)}</td>
@@ -561,7 +573,7 @@
                   {@const r = p.realized_pnl === null ? null : num(p.realized_pnl) / (oneR ?? 1)}
                   <td class="num ret {r === null ? 'dash' : toneOf(r)}">{r === null ? EM_DASH : fmtR(r)}</td>
                 {/if}
-                <td class="num pnl {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
+                <td class="num pnl pin {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
                   {p.realized_pnl === null ? "open" : fmtMoney(num(p.realized_pnl), currency)}
                 </td>
               </tr>
@@ -575,8 +587,10 @@
                     <td></td>
                     <td></td>
                     <td class="leg-label">Exit {n}</td>
-                    <td class="full-date">{fmtFullDate(leg.trade_date)} <span class="wd-abbr">{weekdayAbbr(leg.trade_date)}</span></td>
-                    <td class="dim">{leg.trade_time || EM_DASH}</td>
+                    <td class="full-date">
+                      {fmtShortDate(leg.trade_date)} <span class="wd-abbr">{weekdayAbbr(leg.trade_date)}</span>
+                      {#if leg.trade_time}<span class="wd-abbr">{leg.trade_time}</span>{/if}
+                    </td>
                     <td class="num dim order-id">{leg.ib_order_id || EM_DASH}</td>
                     <td>
                       <span class="side {sideClass(leg.buy_sell)}">{sideLabel(leg.buy_sell)}</span>
@@ -589,9 +603,10 @@
                     <td></td>
                     <td class="num">{leg.pct_of_position !== null ? `${num(leg.pct_of_position).toFixed(1)}%` : EM_DASH}</td>
                     {#if showBreadth}<td class="abv-cell"></td><td class="abv-cell"></td>{/if}
+                    {#if showQqq}<td class="qqq-gap"></td><td class="qqq-gap"></td>{/if}
                     {#if showReturn}<td></td>{/if}
                     {#if showR}<td></td>{/if}
-                    <td class="num pnl {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
+                    <td class="num pnl pin {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
                   </tr>
                 {/each}
               {/if}
@@ -828,6 +843,16 @@
   tbody tr.day-row:hover td.abv-cell {
     background: rgba(91, 108, 255, 0.07);
   }
+  th.qqq,
+  td.qqq-gap {
+    background: rgba(33, 149, 243, 0.035);
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .day-row td.qqq-gap,
+  tbody tr.day-row:hover td.qqq-gap {
+    background: rgba(33, 149, 243, 0.07);
+  }
   td.abv-cell .dash {
     color: var(--dim-35);
   }
@@ -844,8 +869,10 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* 12px between columns, 16px at the table's outer edges: with every
+     column in, the table just fits a 1900px-wide screen. */
   th {
-    padding: 8px 16px;
+    padding: 8px 12px;
     font-size: var(--text-2xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0.07em;
@@ -864,7 +891,7 @@
   }
 
   td {
-    padding: 8px 16px;
+    padding: 8px 12px;
     font-size: var(--text-xs);
     color: var(--text);
     white-space: nowrap;
@@ -872,6 +899,14 @@
   }
   td.num {
     text-align: right;
+  }
+  th:first-child,
+  td:first-child {
+    padding-left: 16px;
+  }
+  th:last-child,
+  td:last-child {
+    padding-right: 16px;
   }
   td.dim {
     color: var(--dim-70);
@@ -883,11 +918,10 @@
     font-size: var(--text-2xs);
     color: var(--dim-45);
   }
+  /* "Oct 12, 2026 Mon 09:41:39": the day rows above carry the long form. */
   td.full-date {
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
     color: var(--dim-70);
   }
   td.full-date.dash {
@@ -1131,6 +1165,31 @@
     font-weight: var(--weight-semibold);
     color: var(--accent);
     margin-left: 6px;
+  }
+
+  /* Realized P&L stays on screen at the right edge when the table scrolls
+     sideways. Its cell is opaque -- the page under the row's tint -- so
+     the columns scrolling under it don't show through; each row says its
+     tint in --pin-tint. */
+  th.pin,
+  td.pin {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: linear-gradient(var(--pin-tint, transparent), var(--pin-tint, transparent)), var(--surface) !important;
+    box-shadow: -8px 0 10px -8px rgba(var(--ink-rgb), 0.18);
+  }
+  tr.day-row,
+  tr.leg-row,
+  tr.pos-row.open {
+    --pin-tint: var(--surface-04);
+  }
+  tr.pos-row:hover {
+    --pin-tint: var(--surface-02);
+  }
+  tr.pos-row.selected,
+  tr.pos-row.selected:hover {
+    --pin-tint: var(--accent-bg);
   }
 
   .gap-row td {

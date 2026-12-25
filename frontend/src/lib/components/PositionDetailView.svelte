@@ -855,6 +855,7 @@
     </div>
     <SymbolChart
       history={qqqChartBars}
+      dailyHistory={qqqBars}
       height={qqqH}
       background={$chartBackgroundChoice}
       apsPane={false}

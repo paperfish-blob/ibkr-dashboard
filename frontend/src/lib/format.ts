@@ -124,6 +124,11 @@ export function fmtDateWeekday(iso: string): string {
   return `${wd} ${rest}`;
 }
 
+/** Short date with the year: "Sep 11, 2026". */
+export function fmtShortDate(iso: string): string {
+  return parseISODay(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
 /** Full date for day-group headers: "September 11, 2026". */
 export function fmtFullDate(iso: string): string {
   return parseISODay(iso).toLocaleDateString("en-US", {
