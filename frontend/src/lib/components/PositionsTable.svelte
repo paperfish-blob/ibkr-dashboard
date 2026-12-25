@@ -84,6 +84,7 @@
   import { breadthLookups } from "$lib/breadth";
   import SegToggle from "./SegToggle.svelte";
   import BreadthReading from "./BreadthReading.svelte";
+  import { hasMatch, highlight, noteExcerpt, searchWords } from "$lib/positionSearch";
 
   interface Props {
     positions: Position[];
@@ -96,8 +97,48 @@
     /** positionDetailParams(p).toString() of the row to highlight, e.g. the
      *  one the side panel is showing. */
     selectedKey?: string | null;
+    /** With onSearch, the table shows a search box with this text in it.
+     *  `positions` are then the rows it matched (the caller filters, see
+     *  lib/positionSearch), and the matches are highlighted. */
+    search?: string;
+    onSearch?: (query: string) => void;
+    /** How many positions there are before the search, for "4 of 157". */
+    total?: number;
   }
-  let { positions, currency = "USD", groupBy = "exit", onOpen, selectedKey = null }: Props = $props();
+  let {
+    positions,
+    currency = "USD",
+    groupBy = "exit",
+    onOpen,
+    selectedKey = null,
+    search = "",
+    onSearch,
+    total,
+  }: Props = $props();
+
+  const words = $derived(searchWords(search));
+  const searching = $derived(words.length > 0);
+  const allCount = $derived(total ?? positions.length);
+  const shownTotal = $derived(
+    positions.reduce((sum, p) => sum + (p.realized_pnl === null ? 0 : num(p.realized_pnl)), 0),
+  );
+  // The box sits in the middle of the row when there's room on both sides
+  // for the switches at the right; otherwise it gets a line of its own, still
+  // in the middle, with the switches under it.
+  const SEARCH_BOX_W = 340;
+  const ROW_PAD_X = 32;
+  const ROW_GAP = 10;
+  let rowWidth = $state(0);
+  let ctrlsWidth = $state(0);
+  const searchOwnLine = $derived(rowWidth - ROW_PAD_X < SEARCH_BOX_W + 2 * (ctrlsWidth + ROW_GAP));
+
+  function onSearchKeydown(e: KeyboardEvent) {
+    // Escape empties the box, then leaves it -- never closes the side panel.
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    if (search) onSearch?.("");
+    else (e.currentTarget as HTMLInputElement).blur();
+  }
 
   function openInPanel(e: MouseEvent, p: Position) {
     e.stopPropagation();
@@ -124,8 +165,10 @@
   // Switching how rows are grouped reshuffles every index, so a previously
   // expanded row would otherwise land on whatever position now sits at that
   // index -- the wrong row appears open instead of nothing.
+  // A new search reshuffles them the same way.
   $effect(() => {
     void groupBy;
+    void search;
     expanded = new Set();
   });
 
@@ -255,12 +298,20 @@
   {@const tags = (entry?.tags ?? [])
     .filter((id) => tagsById.has(id))
     .sort((x, y) => tagOrder.indexOf(x) - tagOrder.indexOf(y))
-    .map((id) => tagsById.get(id)!)}
+    .map((id) => tagsById.get(id)!)
+    // While searching, a matched tag comes first so it isn't hidden in "+N".
+    .sort((x, y) => Number(searching && hasMatch(y.tag.name, words)) - Number(searching && hasMatch(x.tag.name, words)))}
+  {@const excerpt = searching && entry ? noteExcerpt(entry.note, words) : null}
   <td class="jcol">
     {#if entry}
       <span class="jcell">
         {#each tags.slice(0, JOURNAL_CHIPS) as t (t.tag.id)}
-          <span class="jtag" style:--c={t.tag.color || null} title="{t.group.name}: {t.tag.name}">{t.tag.name}</span>
+          <span
+            class="jtag"
+            class:hit={searching && hasMatch(t.tag.name, words)}
+            style:--c={t.tag.color || null}
+            title="{t.group.name}: {t.tag.name}">{t.tag.name}</span
+          >
         {/each}
         {#if tags.length > JOURNAL_CHIPS}
           <span class="jmore" title={tags.slice(JOURNAL_CHIPS).map((t) => `${t.group.name}: ${t.tag.name}`).join("\n")}
@@ -275,10 +326,17 @@
           </span>
         {/if}
       </span>
+      {#if excerpt}
+        <span class="jexcerpt" title={notePreview(entry.note)}>{@render marked(excerpt)}</span>
+      {/if}
     {:else}
       <span class="jnone">{EM_DASH}</span>
     {/if}
   </td>
+{/snippet}
+
+{#snippet marked(text: string)}
+  {#each highlight(text, words) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
 {/snippet}
 
 {#snippet breadthCell(v: number | null, day: string, onDay: boolean)}
@@ -296,222 +354,262 @@
 {/snippet}
 
 <div class="panel">
-  {#if positions.length === 0}
+  {#if allCount === 0}
     <div class="empty">No positions in this statement period.</div>
   {:else}
-    <div class="gap-filter-row">
-      {#if showBreadth}
-        <span
-          class="gap-filter-label"
-          title="% of US stocks above their 50- and 200-day averages, at the close before each entry"
-          >Breadth <span class="filter-hint">ABV/50 · ABV/200</span></span
-        >
-        <SegToggle
-          options={BREADTH_OPTIONS}
-          active={$posBreadthMode}
-          onChange={(v) => posBreadthMode.set(v as BreadthMode)}
-        />
-        <span class="filter-sep" aria-hidden="true"></span>
+    <div
+      class="gap-filter-row"
+      class:with-search={!!onSearch}
+      class:own-line={!!onSearch && searchOwnLine}
+      bind:clientWidth={rowWidth}
+    >
+      {#if onSearch}
+        <!-- Balances the switches on the right, so the box sits in the middle. -->
+        <span class="row-spacer" aria-hidden="true"></span>
+        <label class="search-box">
+          <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"
+            ><circle cx="7" cy="7" r="4.75" /><path d="M10.5 10.5 14 14" /></svg
+          >
+          <input
+            type="search"
+            placeholder="Search symbol, tag or note…"
+            aria-label="Search the table by symbol, journal tag or note"
+            value={search}
+            oninput={(e) => onSearch(e.currentTarget.value)}
+            onkeydown={onSearchKeydown}
+          />
+          {#if searching}
+            <span class="search-count">
+              <b>{positions.length}</b> of {allCount} ·
+              <span class={toneOf(shownTotal)}>{fmtMoney(shownTotal, currency)}</span>
+            </span>
+          {/if}
+          {#if search}
+            <button class="search-clear" onclick={() => onSearch("")} aria-label="Clear search">×</button>
+          {/if}
+        </label>
       {/if}
-      <span class="gap-filter-label">Show trading-day gaps</span>
-      <SegToggle options={GAP_OPTIONS} active={gapFilter} onChange={(v) => (gapFilter = v as GapFilter)} />
+      <div class="view-ctrls" bind:clientWidth={ctrlsWidth}>
+        {#if showBreadth}
+          <span
+            class="gap-filter-label"
+            title="% of US stocks above their 50- and 200-day averages, at the close before each entry"
+            >Breadth <span class="filter-hint">ABV/50 · ABV/200</span></span
+          >
+          <SegToggle
+            options={BREADTH_OPTIONS}
+            active={$posBreadthMode}
+            onChange={(v) => posBreadthMode.set(v as BreadthMode)}
+          />
+          <span class="filter-sep" aria-hidden="true"></span>
+        {/if}
+        <span class="gap-filter-label">Show trading-day gaps</span>
+        <SegToggle options={GAP_OPTIONS} active={gapFilter} onChange={(v) => (gapFilter = v as GapFilter)} />
+      </div>
     </div>
-    <div class="scroll">
-      <table bind:this={tableEl}>
-        <thead>
-          <tr>
-            <th class="chev-col"></th>
-            <th>Symbol</th>
-            <th class="jcol" title="Tags and note from the position's Journal card">Journal</th>
-            <th>Status</th>
-            <th class="num">Exits #</th>
-            <th>Date</th>
-            <th>Time</th>
-            <th>Order ID</th>
-            <th>Side</th>
-            <th class="num">Qty</th>
-            <th class="num">Price</th>
-            <th class="num">Amount</th>
-            <th class="num">Comm.</th>
-            <th>Exit Date</th>
-            <th class="num">Pos %</th>
-            {#if showBreadth}
-              <th class="num abv" title="% of US stocks above their 50-day average, at the close before entry">ABV/50</th>
-              <th class="num abv" title="% of US stocks above their 200-day average, at the close before entry">ABV/200</th>
-            {/if}
-            <th class="num">Realized P&amp;L</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each displayGroups as group, gi (group.date + group.rows[0].i)}
-            {@const groupTotal = group.rows.reduce((sum, { p }) => sum + (p.realized_pnl === null ? 0 : num(p.realized_pnl)), 0)}
-            <tr class="day-row">
-              <td class="day-date" colspan={dayRowSpan}>
-                {group.date ? fmtFullDate(group.date) : EM_DASH}
-                {#if group.date}<span class="wd">&middot; {weekdayFull(group.date)}</span>{/if}
-              </td>
-              <td class="day-count num">{group.rows.length}</td>
+    {#if positions.length === 0}
+      <div class="empty">
+        No positions match “{search.trim()}” in symbol, journal tags or note.
+        <button class="empty-clear" onclick={() => onSearch?.("")}>Clear search</button>
+      </div>
+    {:else}
+      <div class="scroll">
+        <table bind:this={tableEl}>
+          <thead>
+            <tr>
+              <th class="chev-col"></th>
+              <th>Symbol</th>
+              <th class="jcol" title="Tags and note from the position's Journal card">Journal</th>
+              <th>Status</th>
+              <th class="num">Exits #</th>
+              <th>Date</th>
+              <th>Time</th>
+              <th>Order ID</th>
+              <th>Side</th>
+              <th class="num">Qty</th>
+              <th class="num">Price</th>
+              <th class="num">Amount</th>
+              <th class="num">Comm.</th>
+              <th>Exit Date</th>
+              <th class="num">Pos %</th>
               {#if showBreadth}
-                {#if breadthOnDays && group.date}
-                  {@render breadthCell(before50(group.date), group.date, true)}
-                  {@render breadthCell(before200(group.date), group.date, true)}
-                {:else}
-                  <td class="abv-cell"></td>
-                  <td class="abv-cell"></td>
-                {/if}
+                <th class="num abv" title="% of US stocks above their 50-day average, at the close before entry">ABV/50</th>
+                <th class="num abv" title="% of US stocks above their 200-day average, at the close before entry">ABV/200</th>
               {/if}
-              <td class="day-total num {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
+              <th class="num">Realized P&amp;L</th>
             </tr>
-
-          {#each group.rows as { p, i } (p.symbol + (p.open_date ?? "") + p.open_time + (p.exit_date ?? "") + p.direction + i)}
-            {@const canExpand = p.exit_legs.length > 0}
-            {@const isExpanded = expanded.has(i)}
-            {@const entryAmount = grossAmount(p.entry_price, p.quantity, p.direction === "short" ? "SELL" : "BUY")}
-            {@const status = statusInfo(p)}
-            {@const posKey = positionDetailParams(p).toString()}
-            <tr
-              class="pos-row"
-              class:open={p.is_open}
-              class:expanded={isExpanded}
-              class:selected={selectedKey === posKey}
-              data-pos-key={posKey}
-              onclick={() => canExpand && toggle(i)}
-            >
-              <td>
-                {#if canExpand}
-                  <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M6 4l4 4-4 4" />
-                  </svg>
+          </thead>
+          <tbody>
+            {#each displayGroups as group, gi (group.date + group.rows[0].i)}
+              {@const groupTotal = group.rows.reduce((sum, { p }) => sum + (p.realized_pnl === null ? 0 : num(p.realized_pnl)), 0)}
+              <tr class="day-row">
+                <td class="day-date" colspan={dayRowSpan}>
+                  {group.date ? fmtFullDate(group.date) : EM_DASH}
+                  {#if group.date}<span class="wd">&middot; {weekdayFull(group.date)}</span>{/if}
+                </td>
+                <td class="day-count num">{group.rows.length}</td>
+                {#if showBreadth}
+                  {#if breadthOnDays && group.date}
+                    {@render breadthCell(before50(group.date), group.date, true)}
+                    {@render breadthCell(before200(group.date), group.date, true)}
+                  {:else}
+                    <td class="abv-cell"></td>
+                    <td class="abv-cell"></td>
+                  {/if}
                 {/if}
-              </td>
-              <td class="sym">
-                <a
-                  class="sym-link"
-                  href="/positions/detail?{positionDetailParams(p)}"
-                  target="_blank"
-                  rel="noopener"
-                  onclick={(e) => openInPanel(e, p)}
-                >
-                  {p.symbol}
-                </a>
-                <span class="tag">{p.asset_category}</span>
-              </td>
-              {@render journalCell(p)}
-              <td>
-                <span
-                  class="status {status.cls}"
-                  title={status.carryIn
-                    ? "Opened before the fetched date range -- entry date, price and true position size are unknown"
-                    : undefined}
-                >
-                  {status.label}{#if status.carryIn}<span class="q"> · Carry-in</span>{/if}
-                </span>
-              </td>
-              <td class="num">{p.exit_count || EM_DASH}</td>
-              <td class="full-date">
-                {p.open_date ? fmtFullDate(p.open_date) : EM_DASH}
-                {#if p.open_date}<span class="wd-abbr">{weekdayAbbr(p.open_date)}</span>{/if}
-              </td>
-              <td class="dim">{p.open_time || EM_DASH}</td>
-              <td class="num dash">{EM_DASH}</td>
-              <td>
-                <span class="dir {p.direction}">{p.direction.toUpperCase()}</span>
-              </td>
-              <td class="num">{fmtQty(num(p.quantity))}</td>
-              <td class="num">{p.entry_price !== null ? fmtPriceLike(num(p.entry_price), currency, 4) : EM_DASH}</td>
-              <td class="num">{entryAmount !== null ? fmtPriceLike(entryAmount, currency, 2) : EM_DASH}</td>
-              <td class="num dim">{num(p.commission) !== 0 ? fmtPriceLike(Math.abs(num(p.commission)), currency, 2) : EM_DASH}</td>
-              <td class="full-date {p.exit_date ? '' : 'dash'}">
-                {p.exit_date ? fmtFullDate(p.exit_date) : EM_DASH}
-                {#if p.exit_date}<span class="wd-abbr">{weekdayAbbr(p.exit_date)}</span>{/if}
-                {#if exitTime(p)}<span class="wd-abbr">{exitTime(p)}</span>{/if}
-              </td>
-              <td class="num dash">{EM_DASH}</td>
-              {#if showBreadth}
-                {#if !breadthOnDays && p.open_date}
-                  {@render breadthCell(before50(p.open_date), p.open_date, false)}
-                  {@render breadthCell(before200(p.open_date), p.open_date, false)}
-                {:else}
-                  <td class="abv-cell"></td>
-                  <td class="abv-cell"></td>
+                <td class="day-total num {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
+              </tr>
+
+            {#each group.rows as { p, i } (p.symbol + (p.open_date ?? "") + p.open_time + (p.exit_date ?? "") + p.direction + i)}
+              {@const canExpand = p.exit_legs.length > 0}
+              {@const isExpanded = expanded.has(i)}
+              {@const entryAmount = grossAmount(p.entry_price, p.quantity, p.direction === "short" ? "SELL" : "BUY")}
+              {@const status = statusInfo(p)}
+              {@const posKey = positionDetailParams(p).toString()}
+              <tr
+                class="pos-row"
+                class:open={p.is_open}
+                class:expanded={isExpanded}
+                class:selected={selectedKey === posKey}
+                data-pos-key={posKey}
+                onclick={() => canExpand && toggle(i)}
+              >
+                <td>
+                  {#if canExpand}
+                    <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M6 4l4 4-4 4" />
+                    </svg>
+                  {/if}
+                </td>
+                <td class="sym">
+                  <a
+                    class="sym-link"
+                    href="/positions/detail?{positionDetailParams(p)}"
+                    target="_blank"
+                    rel="noopener"
+                    onclick={(e) => openInPanel(e, p)}
+                  >
+                    {@render marked(p.symbol)}
+                  </a>
+                  <span class="tag">{p.asset_category}</span>
+                </td>
+                {@render journalCell(p)}
+                <td>
+                  <span
+                    class="status {status.cls}"
+                    title={status.carryIn
+                      ? "Opened before the fetched date range -- entry date, price and true position size are unknown"
+                      : undefined}
+                  >
+                    {status.label}{#if status.carryIn}<span class="q"> · Carry-in</span>{/if}
+                  </span>
+                </td>
+                <td class="num">{p.exit_count || EM_DASH}</td>
+                <td class="full-date">
+                  {p.open_date ? fmtFullDate(p.open_date) : EM_DASH}
+                  {#if p.open_date}<span class="wd-abbr">{weekdayAbbr(p.open_date)}</span>{/if}
+                </td>
+                <td class="dim">{p.open_time || EM_DASH}</td>
+                <td class="num dash">{EM_DASH}</td>
+                <td>
+                  <span class="dir {p.direction}">{p.direction.toUpperCase()}</span>
+                </td>
+                <td class="num">{fmtQty(num(p.quantity))}</td>
+                <td class="num">{p.entry_price !== null ? fmtPriceLike(num(p.entry_price), currency, 4) : EM_DASH}</td>
+                <td class="num">{entryAmount !== null ? fmtPriceLike(entryAmount, currency, 2) : EM_DASH}</td>
+                <td class="num dim">{num(p.commission) !== 0 ? fmtPriceLike(Math.abs(num(p.commission)), currency, 2) : EM_DASH}</td>
+                <td class="full-date {p.exit_date ? '' : 'dash'}">
+                  {p.exit_date ? fmtFullDate(p.exit_date) : EM_DASH}
+                  {#if p.exit_date}<span class="wd-abbr">{weekdayAbbr(p.exit_date)}</span>{/if}
+                  {#if exitTime(p)}<span class="wd-abbr">{exitTime(p)}</span>{/if}
+                </td>
+                <td class="num dash">{EM_DASH}</td>
+                {#if showBreadth}
+                  {#if !breadthOnDays && p.open_date}
+                    {@render breadthCell(before50(p.open_date), p.open_date, false)}
+                    {@render breadthCell(before200(p.open_date), p.open_date, false)}
+                  {:else}
+                    <td class="abv-cell"></td>
+                    <td class="abv-cell"></td>
+                  {/if}
                 {/if}
-              {/if}
-              <td class="num pnl {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
-                {p.realized_pnl === null ? "open" : fmtMoney(num(p.realized_pnl), currency)}
-              </td>
-            </tr>
-
-            {#if isExpanded}
-              {#each numberedLegs(p) as { leg, n } (n)}
-                {@const legAmount = grossAmount(leg.price, leg.quantity, leg.buy_sell)}
-                <tr class="leg-row">
-                  <td></td>
-                  <td></td>
-                  <td></td>
-                  <td></td>
-                  <td class="leg-label">Exit {n}</td>
-                  <td class="full-date">{fmtFullDate(leg.trade_date)} <span class="wd-abbr">{weekdayAbbr(leg.trade_date)}</span></td>
-                  <td class="dim">{leg.trade_time || EM_DASH}</td>
-                  <td class="num dim order-id">{leg.ib_order_id || EM_DASH}</td>
-                  <td>
-                    <span class="side {sideClass(leg.buy_sell)}">{sideLabel(leg.buy_sell)}</span>
-                    {#if leg.fill_count > 1}<span class="fills">×{leg.fill_count} fills</span>{/if}
-                  </td>
-                  <td class="num">−{fmtQty(num(leg.quantity))}</td>
-                  <td class="num">{leg.price !== null ? fmtPriceLike(num(leg.price), p.currency, 4) : EM_DASH}</td>
-                  <td class="num">{legAmount !== null ? fmtPriceLike(legAmount, p.currency, 2) : EM_DASH}</td>
-                  <td class="num dim">{num(leg.commission) !== 0 ? fmtPriceLike(Math.abs(num(leg.commission)), p.currency, 2) : EM_DASH}</td>
-                  <td></td>
-                  <td class="num">{leg.pct_of_position !== null ? `${num(leg.pct_of_position).toFixed(1)}%` : EM_DASH}</td>
-                  {#if showBreadth}<td class="abv-cell"></td><td class="abv-cell"></td>{/if}
-                  <td class="num pnl {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
-                </tr>
-              {/each}
-            {/if}
-          {/each}
-
-          {#if minGapDays !== null && gi < displayGroups.length - 1 && group.date && displayGroups[gi + 1].date}
-            {@const gap = tradingDayGap(group.date, displayGroups[gi + 1].date)}
-            {#if gap >= minGapDays}
-              {@const days = gapDayBreakdown(group.date, displayGroups[gi + 1].date)}
-              <tr class="gap-row" class:consecutive={gap === 0}>
-                <td colspan={totalCols}>
-                  <div class="gap-line">
-                    <span class="gap-rule"></span>
-                    {#if gap === 0}
-                      <span class="gap-pill"><span class="gap-dot"></span>Consecutive trading days</span>
-                    {:else}
-                    <button type="button" class="gap-hover">
-                      <span class="gap-pill"
-                        ><span class="gap-dot"></span>{gap} trading day{gap === 1 ? "" : "s"} without a trade</span
-                      >
-                      <span class="gap-tip">
-                        <span class="gap-tip-title">{gap} trading day{gap === 1 ? "" : "s"} without a trade</span>
-                        <span class="gap-tip-days">
-                          {#each days as day}
-                            <span class="day-chip" class:weekend={day.isWeekend}>
-                              <span class="day-abbr">{day.abbr}</span>
-                              <span class="day-num">{day.dateNum}</span>
-                            </span>
-                          {/each}
-                        </span>
-                        <span class="gap-tip-foot">
-                          {fmtFullDate(displayGroups[gi + 1].date)} &rarr; {fmtFullDate(group.date)} &middot; weekends excluded
-                        </span>
-                        <span class="gap-tip-arrow"></span>
-                      </span>
-                    </button>
-                    {/if}
-                    <span class="gap-rule"></span>
-                  </div>
+                <td class="num pnl {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
+                  {p.realized_pnl === null ? "open" : fmtMoney(num(p.realized_pnl), currency)}
                 </td>
               </tr>
+
+              {#if isExpanded}
+                {#each numberedLegs(p) as { leg, n } (n)}
+                  {@const legAmount = grossAmount(leg.price, leg.quantity, leg.buy_sell)}
+                  <tr class="leg-row">
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td class="leg-label">Exit {n}</td>
+                    <td class="full-date">{fmtFullDate(leg.trade_date)} <span class="wd-abbr">{weekdayAbbr(leg.trade_date)}</span></td>
+                    <td class="dim">{leg.trade_time || EM_DASH}</td>
+                    <td class="num dim order-id">{leg.ib_order_id || EM_DASH}</td>
+                    <td>
+                      <span class="side {sideClass(leg.buy_sell)}">{sideLabel(leg.buy_sell)}</span>
+                      {#if leg.fill_count > 1}<span class="fills">×{leg.fill_count} fills</span>{/if}
+                    </td>
+                    <td class="num">−{fmtQty(num(leg.quantity))}</td>
+                    <td class="num">{leg.price !== null ? fmtPriceLike(num(leg.price), p.currency, 4) : EM_DASH}</td>
+                    <td class="num">{legAmount !== null ? fmtPriceLike(legAmount, p.currency, 2) : EM_DASH}</td>
+                    <td class="num dim">{num(leg.commission) !== 0 ? fmtPriceLike(Math.abs(num(leg.commission)), p.currency, 2) : EM_DASH}</td>
+                    <td></td>
+                    <td class="num">{leg.pct_of_position !== null ? `${num(leg.pct_of_position).toFixed(1)}%` : EM_DASH}</td>
+                    {#if showBreadth}<td class="abv-cell"></td><td class="abv-cell"></td>{/if}
+                    <td class="num pnl {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
+                  </tr>
+                {/each}
+              {/if}
+            {/each}
+
+            {#if minGapDays !== null && gi < displayGroups.length - 1 && group.date && displayGroups[gi + 1].date}
+              {@const gap = tradingDayGap(group.date, displayGroups[gi + 1].date)}
+              {#if gap >= minGapDays}
+                {@const days = gapDayBreakdown(group.date, displayGroups[gi + 1].date)}
+                <tr class="gap-row" class:consecutive={gap === 0}>
+                  <td colspan={totalCols}>
+                    <div class="gap-line">
+                      <span class="gap-rule"></span>
+                      {#if gap === 0}
+                        <span class="gap-pill"><span class="gap-dot"></span>Consecutive trading days</span>
+                      {:else}
+                      <button type="button" class="gap-hover">
+                        <span class="gap-pill"
+                          ><span class="gap-dot"></span>{gap} trading day{gap === 1 ? "" : "s"} without a trade</span
+                        >
+                        <span class="gap-tip">
+                          <span class="gap-tip-title">{gap} trading day{gap === 1 ? "" : "s"} without a trade</span>
+                          <span class="gap-tip-days">
+                            {#each days as day}
+                              <span class="day-chip" class:weekend={day.isWeekend}>
+                                <span class="day-abbr">{day.abbr}</span>
+                                <span class="day-num">{day.dateNum}</span>
+                              </span>
+                            {/each}
+                          </span>
+                          <span class="gap-tip-foot">
+                            {fmtFullDate(displayGroups[gi + 1].date)} &rarr; {fmtFullDate(group.date)} &middot; weekends excluded
+                          </span>
+                          <span class="gap-tip-arrow"></span>
+                        </span>
+                      </button>
+                      {/if}
+                      <span class="gap-rule"></span>
+                    </div>
+                  </td>
+                </tr>
+              {/if}
             {/if}
-          {/if}
-          {/each}
-        </tbody>
-      </table>
-    </div>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -528,10 +626,143 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 10px 16px;
     border-bottom: 1px solid var(--border-05);
   }
+  /* With the search: three columns, the box in the middle one, and an
+     empty left one as wide as the right, so the box is centred. */
+  .gap-filter-row.with-search {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .view-ctrls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    /* Its own width, not the column's -- what searchOwnLine measures. */
+    width: max-content;
+    max-width: 100%;
+    justify-self: end;
+  }
+  /* No room for that: the box on a line of its own, centred, and the
+     switches under it at the right, where they always are. */
+  .gap-filter-row.own-line {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .gap-filter-row.own-line .row-spacer {
+    display: none;
+  }
+  .gap-filter-row.own-line .view-ctrls {
+    align-self: flex-end;
+  }
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 340px; /* SEARCH_BOX_W */
+    max-width: 100%;
+    height: 30px;
+    box-sizing: border-box;
+    padding: 0 6px 0 9px;
+    border: 1px solid var(--border-12);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    cursor: text;
+  }
+  .search-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-bg);
+  }
+  .search-icon {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    color: var(--dim-45);
+  }
+  .search-box input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--text-xs);
+  }
+  /* The box has its own clear button. */
+  .search-box input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .search-clear {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--border-08);
+    color: var(--dim-55);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+  }
+  .search-clear:hover {
+    color: var(--text);
+  }
+  .search-count {
+    flex: none;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    color: var(--dim-55);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .search-count b {
+    color: var(--accent);
+  }
+  .search-count .pos {
+    color: var(--up);
+  }
+  .search-count .neg {
+    color: var(--dn);
+  }
+  mark {
+    background: rgba(250, 204, 21, 0.45);
+    color: inherit;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.45);
+  }
+  .jtag.hit {
+    box-shadow: 0 0 0 1.5px rgba(202, 138, 4, 0.75);
+  }
+  .jexcerpt {
+    display: block;
+    margin-top: 3px;
+    /* Wide enough to read in two or three lines; the column grows to it. */
+    width: 220px;
+    font-size: var(--text-2xs);
+    line-height: 1.4;
+    color: var(--dim-55);
+    white-space: normal;
+  }
+  .empty-clear {
+    margin-left: 6px;
+    padding: 3px 9px;
+    border: 1px solid var(--border-12);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
   .gap-filter-label {
     font-size: var(--text-2xs);
     font-weight: var(--weight-semibold);

@@ -4,12 +4,16 @@
    * opens beside the table, Up/Down step through the rows in the table's
    * own order, and the open row stays highlighted. Any page that lists
    * positions drops this in with the positions it wants shown -- filtering,
-   * grouping controls and totals stay with the page.
+   * grouping controls and totals stay with the page. The table's own search
+   * box (symbol, journal tags, note) narrows the table and the panel's
+   * previous/next only, not the page around it.
    */
   import PositionsTable, { groupPositionsByDay } from "./PositionsTable.svelte";
   import PositionSidePanel from "./PositionSidePanel.svelte";
   import { findPositionByParams, positionDetailParams, type Position } from "$lib/api";
   import { positions as allPositions } from "$lib/stores";
+  import { journal } from "$lib/journal";
+  import { searchPositions } from "$lib/positionSearch";
   import type { PosGroupBy } from "$lib/stores";
 
   interface Props {
@@ -20,6 +24,9 @@
   }
   let { positions, currency = "USD", groupBy = "exit" }: Props = $props();
 
+  let search = $state("");
+  const shown = $derived(searchPositions(positions, search, $journal));
+
   // Which position the panel shows, by its detail-page key rather than the
   // object itself -- positions are replaced on every poll, and a key
   // survives that, plus filter and grouping changes.
@@ -27,7 +34,7 @@
   const keyOf = (p: Position) => positionDetailParams(p).toString();
   // The table's own on-screen order, so previous/next walk the rows exactly
   // as they're shown.
-  const tableOrder = $derived(groupPositionsByDay(positions, groupBy).flatMap((g) => g.rows.map((r) => r.p)));
+  const tableOrder = $derived(groupPositionsByDay(shown, groupBy).flatMap((g) => g.rows.map((r) => r.p)));
   const panelIndex = $derived(panelKey === null ? -1 : tableOrder.findIndex((p) => keyOf(p) === panelKey));
   // Still shown after a filter change hides its row -- it just drops out of
   // previous/next until it's back in the list.
@@ -47,7 +54,16 @@
   }
 </script>
 
-<PositionsTable {positions} {currency} {groupBy} onOpen={(p) => (panelKey = keyOf(p))} selectedKey={panelKey} />
+<PositionsTable
+  positions={shown}
+  total={positions.length}
+  {currency}
+  {groupBy}
+  {search}
+  onSearch={(q) => (search = q)}
+  onOpen={(p) => (panelKey = keyOf(p))}
+  selectedKey={panelKey}
+/>
 
 {#if panelPosition}
   <PositionSidePanel

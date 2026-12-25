@@ -219,6 +219,24 @@ the same switch.
   needs about four years of prices. The weekly chart therefore fetches about
   five years of history. The entry-line presets read ±2w, ±5w and ±10w.
 
+## Searching the Positions table
+
+The box in the middle of the Positions table's top row looks in each
+position's symbol, its journal tags and its journal note. On a window too
+narrow to keep it centred beside the Breadth and gaps switches, it gets a
+line of its own above them. It isn't case-sensitive and
+matches part of a word, so "HPE" finds HPEn and "chas" finds the Chased tag.
+With more than one word, every word has to be found: "short swing" keeps the
+positions whose note says both.
+
+- It narrows the table only. The header total, the QQQ chart and the streak
+  strip keep showing everything the page's filters kept. Inside the box,
+  "4 of 158 · +$2,357.42" counts the matches and adds up their P&L.
+- Matches are highlighted. A note match shows the part of the note around
+  it, under the row's tags.
+- The side panel's ↑ ↓ step through the matches only.
+- Esc empties the box. The search isn't saved, so it starts empty each visit.
+
 ## Market breadth (ABV/50, ABV/200)
 
 The two strips under the side panel's QQQ chart show, for each trading day,
@@ -425,6 +443,7 @@ frontend/
   src/lib/components/             PageHeader, SegToggle, ledger, chart, badges
   src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
   src/lib/components/PositionsBrowser.svelte   the Positions table with its side panel, for any page
+  src/lib/positionSearch.ts               the table's search: symbol, journal tags, note
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
