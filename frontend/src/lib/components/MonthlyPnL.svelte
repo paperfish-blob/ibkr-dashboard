@@ -106,6 +106,12 @@
     rr: number | null; // avg win / avg loss, null when there's no loss (or no win) to divide by
     maxWinStreak: number | null; // null when streaks has nothing for this month, 0 is a real value
     maxLossStreak: number | null;
+    /** Total won and total lost (both positive) and how many of each --
+     *  null without rrStats. */
+    won: number | null;
+    lost: number | null;
+    winN: number | null;
+    lossN: number | null;
   }
 
   function monthLabel(key: string): string {
@@ -137,6 +143,10 @@
           rr,
           maxWinStreak: st ? (s?.maxWinStreak ?? 0) : null,
           maxLossStreak: st ? (s?.maxLossStreak ?? 0) : null,
+          won: rs ? (r?.winSum ?? 0) : null,
+          lost: rs ? (r?.lossSum ?? 0) : null,
+          winN: rs ? (r?.winCount ?? 0) : null,
+          lossN: rs ? (r?.lossCount ?? 0) : null,
         };
         buckets.set(key, b);
       }
@@ -166,6 +176,10 @@
           rr: null,
           maxWinStreak: streaks ? 0 : null,
           maxLossStreak: streaks ? 0 : null,
+          won: rrStats ? 0 : null,
+          lost: rrStats ? 0 : null,
+          winN: rrStats ? 0 : null,
+          lossN: rrStats ? 0 : null,
         },
     );
   });
@@ -389,6 +403,61 @@
     return { bars: out, baseY };
   });
 
+  // ---- wins & losses: each month's winners added up above the zero line,
+  // its losers below, on one scale, with a dot at the net (the same figure
+  // as the P&L chart). Each side is only as tall as its biggest month. ----
+  const WL_H = 210;
+  const WL_PAD_TOP = 24;
+  const WL_PAD_BOTTOM = 52;
+
+  interface WLBar extends MonthBucket {
+    x: number;
+    w: number;
+    upPath: string;
+    downPath: string;
+    upY: number;
+    downEnd: number;
+    netY: number;
+    ghostUp: string;
+    ghostDown: string;
+  }
+
+  const wlBars = $derived.by((): { bars: WLBar[]; zeroY: number } | null => {
+    if (!months.length || !barLayout || !rrStats) return null;
+    const { barW, xs } = barLayout;
+    const plotH = WL_H - WL_PAD_TOP - WL_PAD_BOTTOM;
+    const maxWon = Math.max(0, ...scaleMonths.map((m) => m.won ?? 0));
+    const maxLost = Math.max(0, ...scaleMonths.map((m) => m.lost ?? 0));
+    const scale = plotH / (maxWon + maxLost || 1);
+    const zeroY = WL_PAD_TOP + maxWon * scale;
+    const r = (h: number) => Math.min(4, barW / 2, h);
+    const out: WLBar[] = months.map((m, i) => {
+      const x = xs[i];
+      const hu = (m.won ?? 0) * scale;
+      const hd = (m.lost ?? 0) * scale;
+      const g = ghosts?.[i];
+      const gu = (g?.won ?? 0) * scale;
+      const gd = (g?.lost ?? 0) * scale;
+      return {
+        ...m,
+        x,
+        w: barW,
+        upPath: barPath(x, zeroY - hu, barW, hu, true, r(hu)),
+        downPath: barPath(x, zeroY, barW, hd, false, r(hd)),
+        upY: zeroY - hu,
+        downEnd: zeroY + hd,
+        netY: zeroY - ((m.won ?? 0) - (m.lost ?? 0)) * scale,
+        ghostUp: g ? barPath(x, zeroY - gu, barW, gu, true, r(gu)) : "",
+        ghostDown: g ? barPath(x, zeroY, barW, gd, false, r(gd)) : "",
+      };
+    });
+    return { bars: out, zeroY };
+  });
+  const totalWon = $derived(months.reduce((a, m) => a + (m.won ?? 0), 0));
+  const totalLost = $derived(months.reduce((a, m) => a + (m.lost ?? 0), 0));
+  const totalWinN = $derived(months.reduce((a, m) => a + (m.winN ?? 0), 0));
+  const totalLossN = $derived(months.reduce((a, m) => a + (m.lossN ?? 0), 0));
+
   // ---- win-rate bars (always 0-100%, a fixed scale rather than one that
   // floats with the data -- a 60% month should always read the same height
   // whichever months happen to be in view) ----
@@ -492,11 +561,13 @@
   let pnlBox: HTMLDivElement | undefined = $state();
   let tradesBox: HTMLDivElement | undefined = $state();
   let winBox: HTMLDivElement | undefined = $state();
+  let wlBox: HTMLDivElement | undefined = $state();
   let rrBox: HTMLDivElement | undefined = $state();
   let miniBox: HTMLDivElement | undefined = $state();
   let pnlBarEls: (SVGPathElement | undefined)[] = [];
   let tradesBarEls: (SVGPathElement | undefined)[] = [];
   let winBarEls: (SVGPathElement | undefined)[] = [];
+  let wlBarEls: (SVGPathElement | undefined)[] = [];
   let rrBarEls: (SVGPathElement | undefined)[] = [];
   let miniBarEls: (SVGRectElement | undefined)[] = [];
 
@@ -526,9 +597,28 @@
   const pnlTooltip = $derived(hoveredIndex === null ? null : tooltipPos(pnlBox, pnlBarEls[hoveredIndex]));
   const tradesTooltip = $derived(hoveredIndex === null ? null : tooltipPos(tradesBox, tradesBarEls[hoveredIndex]));
   const winTooltip = $derived(hoveredIndex === null ? null : tooltipPos(winBox, winBarEls[hoveredIndex]));
+  const wlTooltip = $derived(hoveredIndex === null ? null : tooltipPos(wlBox, wlBarEls[hoveredIndex]));
   const rrTooltip = $derived(hoveredIndex === null ? null : tooltipPos(rrBox, rrBarEls[hoveredIndex]));
   const miniTooltip = $derived(hoveredIndex === null ? null : tooltipPos(miniBox, miniBarEls[hoveredIndex]));
 </script>
+
+{#snippet hoverBands(height: number)}
+  <!-- One column per month, the whole chart's height: hovering it lights
+       that month in every chart, clicking opens it. -->
+  {#each months as m, i (m.key)}
+    <rect
+      class="hover-band"
+      class:active={hoveredIndex === i}
+      class:flip={flipAt[i]}
+      x={barLayout!.xs[i] - BAR_GAP / 2}
+      y={0}
+      width={barLayout!.barW + BAR_GAP}
+      {height}
+      onmousemove={() => setHoveredIndex(i)}
+      onclick={() => openMonth(m.key)}
+    ><title>Open {m.label} in Transactions</title></rect>
+  {/each}
+{/snippet}
 
 <div class="panel">
   <div class="hd">
@@ -572,19 +662,7 @@
   {:else if view === "table"}
     <div class="mini-strip" bind:this={miniBox} onmouseleave={() => setHoveredIndex(null)}>
       <svg class="bars-svg" viewBox="0 0 {CHART_W} {MINI_H}" preserveAspectRatio="xMidYMid meet">
-        {#each months as m, i (m.key)}
-          <rect
-            class="hover-band"
-            class:active={hoveredIndex === i}
-            class:flip={flipAt[i]}
-            x={barLayout.xs[i] - BAR_GAP / 2}
-            y={0}
-            width={barLayout.barW + BAR_GAP}
-            height={MINI_H}
-            onmousemove={() => setHoveredIndex(i)}
-            onclick={() => openMonth(m.key)}
-          ><title>Open {m.label} in Transactions</title></rect>
-        {/each}
+        {@render hoverBands(MINI_H)}
         <line class="base-line" x1={PAD_L} y1={MINI_H / 2} x2={CHART_W - PAD_R} y2={MINI_H / 2} />
         {#if miniBars}
           {#each miniBars as bar, i (months[i].key)}
@@ -616,7 +694,7 @@
             <th class="num">P&amp;L</th>
             <th class="num">{unitCountLabel}</th>
             {#if winRates}<th class="num">Win rate</th>{/if}
-            {#if rrStats}<th class="num">Avg R:R</th>{/if}
+            {#if rrStats}<th class="num">Won</th><th class="num">Lost</th><th class="num">Avg R:R</th>{/if}
             {#if streaks}
               <th class="num">Max win streak</th>
               <th class="num">Max loss streak</th>
@@ -663,6 +741,12 @@
                 </td>
               {/if}
               {#if rrStats}
+                <td class="num tabular">
+                  {#if m.winN}<span class="pos">{fmtMoney(m.won ?? 0, currency)}</span> <span class="wl-n">{m.winN}</span>{:else}{EM_DASH}{/if}
+                </td>
+                <td class="num tabular">
+                  {#if m.lossN}<span class="neg">{fmtMoney(-(m.lost ?? 0), currency)}</span> <span class="wl-n">{m.lossN}</span>{:else}{EM_DASH}{/if}
+                </td>
                 <td class="num">
                   <span class="rr-chip {m.rr === null ? 'none' : m.rr >= RR_REF ? 'hi' : 'lo'}">
                     {m.rr === null ? EM_DASH : `${m.rr.toFixed(1)}R`}
@@ -691,19 +775,7 @@
       <div class="sub-title">Realized P&amp;L</div>
       <div class="bars-box" bind:this={pnlBox} onmouseleave={() => setHoveredIndex(null)}>
         <svg class="bars-svg" viewBox="0 0 {CHART_W} {PNL_H}" preserveAspectRatio="xMidYMid meet">
-          {#each months as m, i (m.key)}
-            <rect
-              class="hover-band"
-              class:active={hoveredIndex === i}
-            class:flip={flipAt[i]}
-              x={barLayout.xs[i] - BAR_GAP / 2}
-              y={0}
-              width={barLayout.barW + BAR_GAP}
-              height={PNL_H}
-              onmousemove={() => setHoveredIndex(i)}
-              onclick={() => openMonth(m.key)}
-            ><title>Open {m.label} in Transactions</title></rect>
-          {/each}
+          {@render hoverBands(PNL_H)}
           <line class="zero-line" x1={PAD_L} y1={pnlBars.zeroY} x2={CHART_W - PAD_R} y2={pnlBars.zeroY} />
           {#each pnlBars.bars as bar, i (bar.key)}
             {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
@@ -757,19 +829,7 @@
       <div class="sub-title">{unitCountLabel}</div>
       <div class="bars-box" bind:this={tradesBox} onmouseleave={() => setHoveredIndex(null)}>
         <svg class="bars-svg" viewBox="0 0 {CHART_W} {TRADES_H}" preserveAspectRatio="xMidYMid meet">
-          {#each months as m, i (m.key)}
-            <rect
-              class="hover-band"
-              class:active={hoveredIndex === i}
-            class:flip={flipAt[i]}
-              x={barLayout.xs[i] - BAR_GAP / 2}
-              y={0}
-              width={barLayout.barW + BAR_GAP}
-              height={TRADES_H}
-              onmousemove={() => setHoveredIndex(i)}
-              onclick={() => openMonth(m.key)}
-            ><title>Open {m.label} in Transactions</title></rect>
-          {/each}
+          {@render hoverBands(TRADES_H)}
           <line class="base-line" x1={PAD_L} y1={tradesBars.baseY} x2={CHART_W - PAD_R} y2={tradesBars.baseY} />
           {#each tradesBars.bars as bar, i (bar.key)}
             {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
@@ -803,6 +863,65 @@
       </div>
     </div>
 
+    {#if wlBars}
+      <div class="divider"></div>
+
+      <div class="body">
+        <div class="sub-title wl-title">
+          <span>Wins &amp; losses <span class="agg">— total won above the line, total lost below; the dot is the net</span></span>
+          <span class="wl-legend">
+            <span class="wl-key"><span class="wl-sw up"></span>Won {fmtMoney(totalWon, currency)} · {totalWinN}</span>
+            <span class="wl-key"><span class="wl-sw dn"></span>Lost {fmtMoney(-totalLost, currency)} · {totalLossN}</span>
+            <span class="wl-key"><span class="wl-dot"></span>Net</span>
+          </span>
+        </div>
+        <div class="bars-box" bind:this={wlBox} onmouseleave={() => setHoveredIndex(null)}>
+          <svg class="bars-svg" viewBox="0 0 {CHART_W} {WL_H}" preserveAspectRatio="xMidYMid meet">
+            {@render hoverBands(WL_H)}
+            {#each wlBars.bars as bar, i (bar.key)}
+              {#if bar.ghostUp}<path class="ghost" d={bar.ghostUp} style="opacity:{barOpacity(i)}" />{/if}
+              {#if bar.ghostDown}<path class="ghost" d={bar.ghostDown} style="opacity:{barOpacity(i)}" />{/if}
+              <path class="bar-rect" d={bar.upPath} fill="var(--up)" style="opacity:{barOpacity(i)}" bind:this={wlBarEls[i]} />
+              <path class="bar-rect" d={bar.downPath} fill="var(--dn)" style="opacity:{barOpacity(i)}" />
+            {/each}
+            <line class="zero-line" x1={PAD_L} y1={wlBars.zeroY} x2={CHART_W - PAD_R} y2={wlBars.zeroY} />
+            {#each wlBars.bars as bar, i (bar.key)}
+              {#if bar.winN || bar.lossN}
+                <circle class="wl-net" cx={bar.x + bar.w / 2} cy={bar.netY} r="4" style="opacity:{barOpacity(i)}" />
+              {/if}
+              {#if barLayout.showValueLabels && !isEmpty(bar)}
+                <text class="bar-label" x={bar.x + bar.w / 2} y={bar.upY - 9} text-anchor="middle">
+                  {bar.winN ? fmtMoney(bar.won ?? 0, currency) : "$0"}
+                </text>
+                <text class="bar-label" x={bar.x + bar.w / 2} y={bar.downEnd + 16} text-anchor="middle">
+                  {bar.lossN ? fmtMoney(-(bar.lost ?? 0), currency) : "$0"}
+                </text>
+              {/if}
+              {#if i % barLayout.monthLabelEvery === 0}
+                <text class="bar-month" class:flip={flipAt[i]} x={bar.x + bar.w / 2} y={WL_H - 22} text-anchor="middle">
+                  {monthTick(i)}
+                </text>
+                {#if barLayout.showValueLabels}
+                  <text class="wl-count" x={bar.x + bar.w / 2} y={WL_H - 6} text-anchor="middle"
+                    ><tspan class="up">{bar.winN}W</tspan> · <tspan class="dn">{bar.lossN}L</tspan></text
+                  >
+                {/if}
+              {/if}
+            {/each}
+          </svg>
+          {#if hoveredIndex !== null && wlTooltip}
+            {@const m = months[hoveredIndex]}
+            <div class="tooltip show" style="left:{wlTooltip.x}px; top:{wlTooltip.y}px">
+              <div class="t-month">{m.label}</div>
+              <div class="t-row"><span>Won · {m.winN} {m.winN === 1 ? unit : unitPlural}</span><b class="pos">{fmtMoney(m.won ?? 0, currency)}</b></div>
+              <div class="t-row"><span>Lost · {m.lossN} {m.lossN === 1 ? unit : unitPlural}</span><b class="neg">{fmtMoney(-(m.lost ?? 0), currency)}</b></div>
+              <div class="t-row t-sep"><span>Net</span><b class={toneOf(m.total)}>{fmtMoney(m.total, currency)}</b></div>
+            </div>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
     {#if winBars}
       <div class="divider"></div>
 
@@ -812,19 +931,7 @@
         </div>
         <div class="bars-box" bind:this={winBox} onmouseleave={() => setHoveredIndex(null)}>
           <svg class="bars-svg" viewBox="0 0 {CHART_W} {WIN_H}" preserveAspectRatio="xMidYMid meet">
-            {#each months as m, i (m.key)}
-              <rect
-                class="hover-band"
-                class:active={hoveredIndex === i}
-            class:flip={flipAt[i]}
-                x={barLayout.xs[i] - BAR_GAP / 2}
-                y={0}
-                width={barLayout.barW + BAR_GAP}
-                height={WIN_H}
-                onmousemove={() => setHoveredIndex(i)}
-                onclick={() => openMonth(m.key)}
-              ><title>Open {m.label} in Transactions</title></rect>
-            {/each}
+            {@render hoverBands(WIN_H)}
             <line class="ref-line" x1={PAD_L} y1={winBars.refY} x2={CHART_W - PAD_R} y2={winBars.refY} />
             {#each winBars.bars as bar, i (bar.key)}
               {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
@@ -877,19 +984,7 @@
         </div>
         <div class="bars-box" bind:this={rrBox} onmouseleave={() => setHoveredIndex(null)}>
           <svg class="bars-svg" viewBox="0 0 {CHART_W} {RR_H}" preserveAspectRatio="xMidYMid meet">
-            {#each months as m, i (m.key)}
-              <rect
-                class="hover-band"
-                class:active={hoveredIndex === i}
-            class:flip={flipAt[i]}
-                x={barLayout.xs[i] - BAR_GAP / 2}
-                y={0}
-                width={barLayout.barW + BAR_GAP}
-                height={RR_H}
-                onmousemove={() => setHoveredIndex(i)}
-                onclick={() => openMonth(m.key)}
-              ><title>Open {m.label} in Transactions</title></rect>
-            {/each}
+            {@render hoverBands(RR_H)}
             <line class="ref-line" x1={PAD_L} y1={rrBars.refY} x2={CHART_W - PAD_R} y2={rrBars.refY} />
             {#each rrBars.bars as bar, i (bar.key)}
               {#if bar.ghost}<path class="ghost" d={bar.ghost} style="opacity:{barOpacity(i)}" />{/if}
@@ -1183,6 +1278,72 @@
     text-transform: uppercase;
     color: var(--dim-55);
     margin-bottom: 4px;
+  }
+  .wl-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .wl-legend {
+    display: inline-flex;
+    gap: 12px;
+    font-weight: var(--weight-medium);
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--dim-70);
+  }
+  .wl-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .wl-sw {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+  }
+  .wl-sw.up {
+    background: var(--up);
+  }
+  .wl-sw.dn {
+    background: var(--dn);
+  }
+  .wl-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text);
+    box-shadow: 0 0 0 1.5px var(--surface);
+  }
+  .wl-net {
+    fill: var(--text);
+    stroke: var(--surface);
+    stroke-width: 2;
+    pointer-events: none;
+  }
+  .wl-count {
+    font-size: 10px;
+    font-weight: var(--weight-semibold);
+    fill: var(--dim-55);
+  }
+  .wl-count .up {
+    fill: var(--up);
+  }
+  .wl-count .dn {
+    fill: var(--dn);
+  }
+  .score-table .pos {
+    color: var(--up);
+  }
+  .score-table .neg {
+    color: var(--dn);
+  }
+  .wl-n {
+    font-size: 10px;
+    color: var(--dim-55);
   }
   .sub-title .agg {
     font-size: var(--text-2xs);
