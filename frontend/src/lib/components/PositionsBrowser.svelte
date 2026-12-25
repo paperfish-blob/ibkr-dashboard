@@ -1,0 +1,60 @@
+<script lang="ts">
+  /**
+   * The Positions table with its side panel: click a ticker and the panel
+   * opens beside the table, Up/Down step through the rows in the table's
+   * own order, and the open row stays highlighted. Any page that lists
+   * positions drops this in with the positions it wants shown -- filtering,
+   * grouping controls and totals stay with the page.
+   */
+  import PositionsTable, { groupPositionsByDay } from "./PositionsTable.svelte";
+  import PositionSidePanel from "./PositionSidePanel.svelte";
+  import { findPositionByParams, positionDetailParams, type Position } from "$lib/api";
+  import { positions as allPositions } from "$lib/stores";
+  import type { PosGroupBy } from "$lib/stores";
+
+  interface Props {
+    /** The rows to show, already filtered by the page. */
+    positions: Position[];
+    currency?: string;
+    groupBy?: PosGroupBy;
+  }
+  let { positions, currency = "USD", groupBy = "exit" }: Props = $props();
+
+  // Which position the panel shows, by its detail-page key rather than the
+  // object itself -- positions are replaced on every poll, and a key
+  // survives that, plus filter and grouping changes.
+  let panelKey = $state<string | null>(null);
+  const keyOf = (p: Position) => positionDetailParams(p).toString();
+  // The table's own on-screen order, so previous/next walk the rows exactly
+  // as they're shown.
+  const tableOrder = $derived(groupPositionsByDay(positions, groupBy).flatMap((g) => g.rows.map((r) => r.p)));
+  const panelIndex = $derived(panelKey === null ? -1 : tableOrder.findIndex((p) => keyOf(p) === panelKey));
+  // Still shown after a filter change hides its row -- it just drops out of
+  // previous/next until it's back in the list.
+  const panelPosition = $derived.by((): Position | null => {
+    if (panelKey === null) return null;
+    if (panelIndex >= 0) return tableOrder[panelIndex];
+    return $allPositions ? (findPositionByParams($allPositions.positions, new URLSearchParams(panelKey)) ?? null) : null;
+  });
+  // Gone from the data entirely (e.g. a different period loaded) -- nothing
+  // left to show.
+  $effect(() => {
+    if (panelKey !== null && $allPositions && !panelPosition) panelKey = null;
+  });
+  function stepPanel(delta: 1 | -1) {
+    const next = tableOrder[panelIndex + delta];
+    if (panelIndex >= 0 && next) panelKey = keyOf(next);
+  }
+</script>
+
+<PositionsTable {positions} {currency} {groupBy} onOpen={(p) => (panelKey = keyOf(p))} selectedKey={panelKey} />
+
+{#if panelPosition}
+  <PositionSidePanel
+    position={panelPosition}
+    index={panelIndex}
+    count={tableOrder.length}
+    onClose={() => (panelKey = null)}
+    onStep={stepPanel}
+  />
+{/if}

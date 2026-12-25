@@ -424,6 +424,7 @@ frontend/
   src/lib/stores.ts               data stores + persisted filter preference
   src/lib/components/             PageHeader, SegToggle, ledger, chart, badges
   src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
+  src/lib/components/PositionsBrowser.svelte   the Positions table with its side panel, for any page
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
