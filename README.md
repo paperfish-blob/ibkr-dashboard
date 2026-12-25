@@ -237,6 +237,43 @@ positions whose note says both.
 - The side panel's ↑ ↓ step through the matches only.
 - Esc empties the box. The search isn't saved, so it starts empty each visit.
 
+## Positions Stats
+
+**Positions Stats** in the nav shows statistics over your closed positions.
+It starts with one chart, **How big your wins and losses are**: one bar per
+slice of each position's result, losses red and wins green. A switch on the
+card picks the unit, and the page remembers it:
+
+- **R** (the default) is realized P&L ÷ **1R**, where 1R is the average loss
+  of the positions shown. That's the same sum as the Avg R:R on the Monthly
+  card (avg win $ ÷ avg loss $), so the average loss sits at −1R and the
+  average win at your Avg R:R. 1R follows the year and the filters: filter to
+  Short and 1R becomes the shorts' own average loss. The card shows what 1R
+  is in dollars. Bars are half an R wide from −4R to +10R; the end bars hold
+  everything past them. Hovering a bar also shows its range in dollars.
+- **% of cost** is realized P&L ÷ what the position cost to open (each
+  entry's quantity × price), one bar per percent from −10% to +10%. A
+  carry-in, opened before the loaded statements, has no known cost, so it's
+  left out here and the card says how many. R needs only the P&L, so in R
+  carry-ins count.
+
+Either way it's before commission, like the P&L itself, and open positions
+and cash conversions aren't counted.
+
+- Dashed lines mark the average loss and the average win. In R the summary
+  under the chart says how many losses stayed within 1R, how many went past
+  2R, how many positions made 5R or more and what the total would be without
+  them; in % of cost, losses within −3% and positions at +10% or more.
+- Hover a bar for how many positions it holds, their share and their P&L.
+  Click it to list those positions below, in the same table as the
+  Positions page, with **Return** (% of cost) and **R** columns added. Click
+  the bar again, or × on its chip, to let go.
+- The year switch, the symbol pills and the **Filters** popover work as on
+  the Positions page, with the date range on the exit date. This page keeps
+  its own filters, so setting one here doesn't change Positions. With a
+  filter on, the bars keep the unfiltered scale and a dashed outline shows
+  each bar's size before filtering, measured with the same 1R.
+
 ## Market breadth (ABV/50, ABV/200)
 
 The two strips under the side panel's QQQ chart show, for each trading day,
@@ -446,6 +483,8 @@ frontend/
   src/lib/positionSearch.ts               the table's search: symbol, journal tags, note
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
+  src/routes/positions/stats/     Positions Stats: the return histogram, with the Positions filters
+  src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
 ```
 

@@ -21,8 +21,12 @@
     positions: Position[];
     currency?: string;
     groupBy?: PosGroupBy;
+    /** The table's Return column (see PositionsTable). */
+    showReturn?: boolean;
+    /** The table's R column: realized P&L ÷ this (see PositionsTable). */
+    oneR?: number | null;
   }
-  let { positions, currency = "USD", groupBy = "exit" }: Props = $props();
+  let { positions, currency = "USD", groupBy = "exit", showReturn = false, oneR = null }: Props = $props();
 
   let search = $state("");
   const shown = $derived(searchPositions(positions, search, $journal));
@@ -59,6 +63,8 @@
   total={positions.length}
   {currency}
   {groupBy}
+  {showReturn}
+  {oneR}
   {search}
   onSearch={(q) => (search = q)}
   onOpen={(p) => (panelKey = keyOf(p))}

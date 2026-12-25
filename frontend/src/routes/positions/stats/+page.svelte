@@ -1,0 +1,314 @@
+<script lang="ts">
+  /**
+   * Positions Stats: statistics over the closed positions, starting with how
+   * big the wins and losses are (ReturnHistogram). The same symbol pills and
+   * Filters popover as Positions, with their own stores (statsFilters,
+   * statsSymbols), so filtering here never changes the Positions page.
+   * Each position is measured in R by default -- its P&L ÷ 1R, the average
+   * loss of the positions shown, so the average win lands on the Avg R:R
+   * -- or, by the card's switch (statsUnit), as a % of what it cost.
+   * Clicking a bar lists its positions in the shared Positions table.
+   */
+  import { onMount } from "svelte";
+  import { browser } from "$app/environment";
+  import { afterNavigate, goto } from "$app/navigation";
+  import { page } from "$app/state";
+  import PageHeader from "$lib/components/PageHeader.svelte";
+  import PeriodPicker from "$lib/components/PeriodPicker.svelte";
+  import AlertBar from "$lib/components/AlertBar.svelte";
+  import SkeletonCard from "$lib/components/SkeletonCard.svelte";
+  import SymbolFilter from "$lib/components/SymbolFilter.svelte";
+  import AdvancedFilters from "$lib/components/AdvancedFilters.svelte";
+  import FilterChips from "$lib/components/FilterChips.svelte";
+  import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
+  import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
+  import { fmtMoney, num, toneOf } from "$lib/format";
+  import { ensureJournal, journal } from "$lib/journal";
+  import { breadthLookups } from "$lib/breadth";
+  import { priceChanges } from "$lib/priceChange";
+  import { averageLoss, positionReturn } from "$lib/positionReturn";
+  import {
+    positions,
+    positionsLoading,
+    positionsError,
+    refreshPositions,
+    period,
+    statsFilters,
+    statsSymbols,
+    statsUnit,
+    type StatsUnit,
+  } from "$lib/stores";
+  import {
+    applyPositionFilters,
+    categoryCounts,
+    clearFilters,
+    clipToPeriod,
+    filterChips,
+    filterControls,
+    filterValues,
+    keepDatesInPeriod,
+    loadPriceChanges,
+    type FilterChip,
+  } from "$lib/positionFilters";
+
+  const POLL_MS = 30_000;
+  let refreshing = $state(false);
+
+  // The nav link carries reset=1 to land on a clean view, as the other
+  // pages' do; the year stays as it is. afterNavigate catches a click while
+  // already here, which reuses this component instead of remounting it.
+  function handleReset(url: URL) {
+    if (url.searchParams.get("reset") !== "1") return;
+    clearFilters(statsFilters);
+    statsSymbols.set([]);
+    selectedBin = null;
+    goto("/positions/stats", { replaceState: true, noScroll: true, keepFocus: true });
+  }
+  let selectedBin = $state<number | null>(null);
+  if (browser) handleReset(page.url);
+  afterNavigate(({ to }) => {
+    if (to) handleReset(to.url);
+  });
+
+  const values = filterValues(statsFilters);
+  $effect(() => keepDatesInPeriod(statsFilters, $values, $period));
+
+  const currency = $derived($positions?.positions[0]?.currency ?? "USD");
+
+  // Closed positions, less cash (currency conversion). In % of cost a
+  // carry-in is left out too: what it cost is unknown (lib/positionReturn).
+  // R needs only the P&L, so there it counts.
+  const closed = $derived(
+    ($positions?.positions ?? []).filter((p) => !p.is_open && p.realized_pnl !== null && p.asset_category !== "CASH"),
+  );
+  const pool = $derived($statsUnit === "pct" ? closed.filter((p) => positionReturn(p) !== null) : closed);
+  const leftOut = $derived(closed.length - pool.length);
+
+  const symbolCounts = $derived.by(() => {
+    const m = new Map<string, number>();
+    for (const p of pool) m.set(p.symbol, (m.get(p.symbol) ?? 0) + 1);
+    return m;
+  });
+  const poolPositions = $derived(pool.filter((p) => !$statsSymbols.length || $statsSymbols.includes(p.symbol)));
+
+  // The journal, for the popover's tags section; price changes, for its
+  // price-change rules.
+  void ensureJournal();
+  $effect(() => loadPriceChanges(poolPositions, $values.changeRules));
+  const outcome = $derived(
+    applyPositionFilters(poolPositions, $values, {
+      dateOf: (p) => p.exit_date,
+      breadth: $breadthLookups,
+      changes: $priceChanges,
+      journal: $journal,
+    }),
+  );
+  const shown = $derived.by(() => {
+    const kept = new Set(outcome.filtered);
+    return poolPositions.filter((p) => kept.has(p));
+  });
+
+  // 1R follows the year and the filters: the average loss of what's shown.
+  // The outlines before filtering are measured with the same 1R.
+  const oneR = $derived(averageLoss(shown));
+  function measure(list: typeof shown): ReturnItem[] {
+    if ($statsUnit === "pct") return list.map((p) => ({ p, v: positionReturn(p)! }));
+    if (oneR === null) return [];
+    return list.map((p) => ({ p, v: num(p.realized_pnl) / oneR }));
+  }
+  const items = $derived(measure(shown));
+  const base = $derived(measure(pool));
+  const isFiltered = $derived(outcome.active || $statsSymbols.length > 0);
+
+  const chips = $derived.by((): FilterChip[] => {
+    const list = filterChips(statsFilters, $values, $breadthLookups.ok, $journal?.groups);
+    if ($statsSymbols.length)
+      list.unshift({ key: "symbols", label: $statsSymbols.join(", "), remove: () => statsSymbols.set([]) });
+    return list;
+  });
+
+  // The picked bar's positions, newest first as the API sends them.
+  const selected = $derived(
+    selectedBin === null ? [] : items.filter((it) => binOf(it.v, $statsUnit) === selectedBin).map((it) => it.p),
+  );
+  function setUnit(unit: StatsUnit) {
+    if (unit === $statsUnit) return;
+    statsUnit.set(unit);
+    // The bars are different ones in the other unit.
+    selectedBin = null;
+  }
+  const selectedPnl = $derived(selected.reduce((sum, p) => sum + num(p.realized_pnl), 0));
+
+  async function handleRefresh() {
+    refreshing = true;
+    try {
+      await refreshPositions();
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  onMount(() => {
+    refreshPositions();
+    const id = setInterval(() => refreshPositions(), POLL_MS);
+    return () => clearInterval(id);
+  });
+</script>
+
+<svelte:head><title>Positions Stats · IBKR Realized P&L</title></svelte:head>
+
+<div class="page">
+  <PageHeader eyebrow="Round-trip P&amp;L · closed positions" title="Positions Stats" sticky onRefresh={handleRefresh} {refreshing}>
+    {#snippet right()}
+      <PeriodPicker />
+    {/snippet}
+  </PageHeader>
+
+  <AlertBar messages={[$positionsError, $positions?.flex_error]} />
+
+  {#if $positionsLoading && !$positions}
+    <SkeletonCard height={420} rows={6} />
+  {:else if $positions}
+    <div class="toolbar">
+      <SymbolFilter counts={symbolCounts} active={$statsSymbols} onChange={(next) => statsSymbols.set(next)} />
+      <div class="toolbar-right">
+        <AdvancedFilters
+          {...filterControls(statsFilters, $values, outcome, {
+            breadthOk: $breadthLookups.ok,
+            changeError: $priceChanges.error,
+            clip: (d) => clipToPeriod(d, $period),
+          })}
+          categories={categoryCounts(poolPositions)}
+          matchCount={shown.length}
+        />
+      </div>
+    </div>
+
+    <ReturnHistogram
+      {items}
+      {base}
+      unit={$statsUnit}
+      onUnit={setUnit}
+      {oneR}
+      filtered={isFiltered}
+      {currency}
+      {leftOut}
+      selected={selectedBin}
+      onSelect={(bin) => (selectedBin = bin)}
+    >
+      {#snippet banner()}
+        {#if isFiltered}
+          <FilterChips {chips} matched={shown.length} total={pool.length} />
+        {/if}
+      {/snippet}
+    </ReturnHistogram>
+
+    <div class="gap"></div>
+    {#if selectedBin !== null}
+      <div class="picked">
+        <span class="chip" class:dn={binIsLoss(selectedBin, $statsUnit)}>
+          <i></i>{binLabel(selectedBin, $statsUnit)}
+          <button class="x" onclick={() => (selectedBin = null)} aria-label="Show every bar">×</button>
+        </span>
+        <span class="meta">
+          {selected.length} position{selected.length === 1 ? "" : "s"} ·
+          <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
+        </span>
+      </div>
+      <PositionsBrowser positions={selected} {currency} groupBy="exit" showReturn {oneR} />
+    {:else}
+      <div class="pick-hint">
+        Click a bar to list its positions here, in the same table as the Positions page: day rows, search, and the side
+        panel on a ticker.
+      </div>
+    {/if}
+  {:else}
+    <div class="panel-empty">Could not load positions. Check that the backend is running on port 9001.</div>
+  {/if}
+</div>
+
+<style>
+  .page {
+    padding: var(--page-py) var(--page-px);
+    width: 100%;
+  }
+  .gap {
+    height: 24px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .picked {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: var(--text-sm);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px 4px 10px;
+    border-radius: var(--radius-pill);
+    background: rgba(var(--ink-rgb), 0.06);
+    font-weight: var(--weight-semibold);
+  }
+  .chip i {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--up);
+  }
+  .chip.dn i {
+    background: var(--dn);
+  }
+  .x {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--border-08);
+    color: var(--dim-55);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+  }
+  .x:hover {
+    color: var(--text);
+  }
+  .meta {
+    color: var(--dim-55);
+  }
+  .meta .pos {
+    color: var(--up);
+  }
+  .meta .neg {
+    color: var(--dn);
+  }
+  .pick-hint {
+    padding: 26px;
+    text-align: center;
+    font-size: var(--text-sm);
+    color: var(--dim-55);
+    background: var(--surface);
+    border: 1px dashed var(--border-12);
+    border-radius: var(--radius-lg);
+  }
+  .panel-empty {
+    padding: 40px;
+    text-align: center;
+    color: var(--dim-55);
+  }
+</style>

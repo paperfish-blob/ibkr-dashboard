@@ -60,6 +60,13 @@
       icon: "M4.5 2.5h7.5v11H4.5a1.5 1.5 0 0 1-1.5-1.5V4a1.5 1.5 0 0 1 1.5-1.5zM6 6h4M6 8.5h4",
     },
     {
+      label: "Positions Stats",
+      path: "/positions/stats",
+      href: "/positions/stats?reset=1",
+      keywords: ["positions stats", "statistics", "stats", "returns", "distribution", "histogram", "wins", "losses"],
+      icon: "M2.5 13.5h11M4 13.5V9M6.5 13.5V5M9 13.5V7.5M11.5 13.5V10.5",
+    },
+    {
       label: "History",
       path: "/history",
       keywords: ["history", "downloads", "flex", "statement", "sync"],

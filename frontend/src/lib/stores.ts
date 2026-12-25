@@ -389,6 +389,15 @@ export const posFilters = positionFilterStores("ibkr.pos");
 /** Positions Overview's Monthly P&L card's -- kept apart from the Positions
  *  page's, so setting one never changes the other. */
 export const overviewFilters = positionFilterStores("ibkr.posOverview");
+/** The Positions Stats page's -- its own, like the Monthly P&L card's. */
+export const statsFilters = positionFilterStores("ibkr.posStats");
+/** The Positions Stats page's symbol pills (empty: every symbol). */
+export const statsSymbols = persisted<string[]>("ibkr.posStats.symbols", []);
+/** What the Positions Stats histogram measures each position in: R (its
+ *  P&L ÷ the average loss, lib/positionReturn averageLoss) or % of what it
+ *  cost to open. */
+export type StatsUnit = "r" | "pct";
+export const statsUnit = persisted<StatsUnit>("ibkr.posStats.unit", "r");
 
 export type PosGroupBy = "exit" | "entry";
 

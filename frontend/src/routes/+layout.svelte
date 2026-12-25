@@ -15,6 +15,7 @@
     { href: "/positions?filter=closed&groupBy=entry&reset=1", path: "/positions", label: "Positions" },
     { href: "/positions/open?reset=1", path: "/positions/open", label: "Open Positions" },
     { href: "/positions/journal", path: "/positions/journal", label: "Positions Journal" },
+    { href: "/positions/stats?reset=1", path: "/positions/stats", label: "Positions Stats" },
     { href: "/history", path: "/history", label: "History" },
   ];
 

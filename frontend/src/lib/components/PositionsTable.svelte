@@ -85,6 +85,7 @@
   import SegToggle from "./SegToggle.svelte";
   import BreadthReading from "./BreadthReading.svelte";
   import { hasMatch, highlight, noteExcerpt, searchWords } from "$lib/positionSearch";
+  import { fmtR, fmtReturn, positionReturn } from "$lib/positionReturn";
 
   interface Props {
     positions: Position[];
@@ -104,6 +105,12 @@
     onSearch?: (query: string) => void;
     /** How many positions there are before the search, for "4 of 157". */
     total?: number;
+    /** A Return column before Realized P&L: the P&L as a % of what the
+     *  position cost to open (lib/positionReturn). Off unless a page asks. */
+    showReturn?: boolean;
+    /** With it, an R column after Return: realized P&L ÷ this many
+     *  dollars, the page's 1R (Positions Stats: the average loss). */
+    oneR?: number | null;
   }
   let {
     positions,
@@ -114,7 +121,12 @@
     search = "",
     onSearch,
     total,
+    showReturn = false,
+    oneR = null,
   }: Props = $props();
+  const showR = $derived(oneR !== null && oneR > 0);
+  /** Columns between Pos % / breadth and Realized P&L: Return and R. */
+  const extraCols = $derived((showReturn ? 1 : 0) + (showR ? 1 : 0));
 
   const words = $derived(searchWords(search));
   const searching = $derived(words.length > 0);
@@ -211,10 +223,10 @@
 
   /** Symbol, Journal, Status, Side, Qty + Price/Amount/Comm./Order ID +
    *  Realized P&L etc., and the two breadth columns when they're shown. */
-  const totalCols = $derived(showBreadth ? 18 : 16);
+  const totalCols = $derived((showBreadth ? 18 : 16) + extraCols);
   /** The day band spans everything left of its count, breadth and total
    *  cells. */
-  const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2));
+  const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2) - extraCols);
 
   // The Journal column: each position's tags (at most JOURNAL_CHIPS, then
   // "+N") and a note icon whose tooltip is the note's start.
@@ -436,6 +448,12 @@
                 <th class="num abv" title="% of US stocks above their 50-day average, at the close before entry">ABV/50</th>
                 <th class="num abv" title="% of US stocks above their 200-day average, at the close before entry">ABV/200</th>
               {/if}
+              {#if showReturn}
+                <th class="num" title="Realized P&amp;L as a % of what the position cost to open">Return</th>
+              {/if}
+              {#if showR}
+                <th class="num" title="Realized P&amp;L ÷ 1R ({fmtPriceLike(oneR ?? 0, currency)}, the average loss)">R</th>
+              {/if}
               <th class="num">Realized P&amp;L</th>
             </tr>
           </thead>
@@ -457,6 +475,8 @@
                     <td class="abv-cell"></td>
                   {/if}
                 {/if}
+                {#if showReturn}<td></td>{/if}
+                {#if showR}<td></td>{/if}
                 <td class="day-total num {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
               </tr>
 
@@ -533,6 +553,14 @@
                     <td class="abv-cell"></td>
                   {/if}
                 {/if}
+                {#if showReturn}
+                  {@const ret = positionReturn(p)}
+                  <td class="num ret {ret === null ? 'dash' : toneOf(ret)}">{ret === null ? EM_DASH : fmtReturn(ret)}</td>
+                {/if}
+                {#if showR}
+                  {@const r = p.realized_pnl === null ? null : num(p.realized_pnl) / (oneR ?? 1)}
+                  <td class="num ret {r === null ? 'dash' : toneOf(r)}">{r === null ? EM_DASH : fmtR(r)}</td>
+                {/if}
                 <td class="num pnl {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
                   {p.realized_pnl === null ? "open" : fmtMoney(num(p.realized_pnl), currency)}
                 </td>
@@ -561,6 +589,8 @@
                     <td></td>
                     <td class="num">{leg.pct_of_position !== null ? `${num(leg.pct_of_position).toFixed(1)}%` : EM_DASH}</td>
                     {#if showBreadth}<td class="abv-cell"></td><td class="abv-cell"></td>{/if}
+                    {#if showReturn}<td></td>{/if}
+                    {#if showR}<td></td>{/if}
                     <td class="num pnl {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
                   </tr>
                 {/each}
@@ -1073,6 +1103,15 @@
   }
   .pnl.flat {
     color: var(--text);
+  }
+  .ret {
+    font-weight: var(--weight-medium);
+  }
+  .ret.pos {
+    color: var(--up);
+  }
+  .ret.neg {
+    color: var(--dn);
   }
 
   tr.leg-row td {
