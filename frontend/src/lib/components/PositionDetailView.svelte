@@ -25,11 +25,13 @@
     posEntryLength,
     posChartTimeframe,
     type EntryLabels,
+    chartBackgroundChoice,
   } from "$lib/stores";
   import { barTimeOf, toWeeklyBars, type Timeframe } from "$lib/timeframe";
   import { BREADTH_MAS, breadthLookups } from "$lib/breadth";
   import BreadthReading from "./BreadthReading.svelte";
   import SymbolChart, { type VisibleRangeReport } from "./SymbolChart.svelte";
+  import ChartBackgroundMenu from "./ChartBackgroundMenu.svelte";
   import {
     fmtMoney,
     fmtPriceLike,
@@ -843,6 +845,7 @@
           </span>
         {/if}
       </div>
+      <ChartBackgroundMenu />
       <div class="idx-chg-wrap">
         <div class="idx-chg {qqqWindowChange !== null ? toneOf(qqqWindowChange) : ''}">
           {qqqWindowChange !== null ? `${qqqWindowChange >= 0 ? "+" : ""}${qqqWindowChange.toFixed(1)}%` : EM_DASH}
@@ -853,7 +856,7 @@
     <SymbolChart
       history={qqqChartBars}
       height={qqqH}
-      regimeBands
+      background={$chartBackgroundChoice}
       apsPane={false}
       extendedAlerts={false}
       showTimeAxis
@@ -1444,6 +1447,12 @@
   }
   .side.sell {
     color: var(--dn);
+  }
+  /* The Background menu sits right, before the window's change. */
+  .idx-toolbar :global(.bg-menu) {
+    margin-left: auto;
+    margin-right: 12px;
+    align-self: center;
   }
   .idx-toolbar {
     display: flex;

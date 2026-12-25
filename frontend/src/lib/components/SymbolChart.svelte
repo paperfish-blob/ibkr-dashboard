@@ -40,12 +40,12 @@
   import {
     calcEMA,
     calcSMA,
-    regimeBands as calcRegimeBands,
     absolutePriceStrength,
     parabolicAlerts,
     APS_COLORS,
     PARABOLIC_COLORS,
   } from "$lib/indicators";
+  import { chartBackground, type BackgroundZone, type ChartBackgroundChoice } from "$lib/chartBackgrounds";
 
   /** A buy to draw as a short dashed line at its own price. */
   interface EntrySegment {
@@ -101,8 +101,11 @@
     /** "YYYY-MM" -- dims every bar outside this calendar month, e.g. synced
      *  from a hovered month in a P&L chart elsewhere on the page. */
     highlightMonth?: string | null;
-    /** Paint the per-bar trend-regime background behind the candles. */
-    regimeBands?: boolean;
+    /** What to paint behind the candles, one colour per day
+     *  (lib/chartBackgrounds), e.g. the Index MA Trend; "none" paints
+     *  nothing. The legend then gets a chip that opens its key, and
+     *  hovering a day names its colour. */
+    background?: ChartBackgroundChoice;
     /** Absolute Price Strength columns along the bottom of the pane. */
     apsPane?: boolean;
     /** Climax ("C") and parabolic tier markers above the bars. */
@@ -165,7 +168,7 @@
     bandLabel = "Filtered range",
     bandOnTop = false,
     referenceLine = null,
-    regimeBands = false,
+    background = "none",
     apsPane = true,
     extendedAlerts = true,
     showTimeAxis = true,
@@ -203,6 +206,37 @@
   }
 
   const showAlerts = $derived(extendedAlerts);
+
+  // The background (lib/chartBackgrounds): each day's zone, for the hover
+  // readout, and whether its key is open from the legend's chip.
+  const bg = $derived(chartBackground(background));
+  let zoneByTime = new Map<string, BackgroundZone>();
+  let hoverTime = $state<string | null>(null);
+  let keyOpen = $state(false);
+  let keyCounts = $state.raw<Map<string, number> | null>(null);
+  const hoverZone = $derived.by(() => {
+    if (!bg || hoverTime === null) return null;
+    const bar = history.find((b) => b.time === hoverTime);
+    if (!bar) return null;
+    return { bar, zone: zoneByTime.get(hoverTime) ?? null };
+  });
+  $effect(() => {
+    if (!bg) keyOpen = false;
+  });
+  function openKey() {
+    keyOpen = !keyOpen;
+    if (!keyOpen) return;
+    // How many of the loaded days each colour covers.
+    const m = new Map<string, number>();
+    for (const b of history) {
+      const k = zoneByTime.get(b.time)?.key ?? "";
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    keyCounts = m;
+  }
+  const noZoneDays = $derived(keyCounts?.get("") ?? 0);
+  const fmtHoverDay = (iso: string) =>
+    new Date(iso + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
   let container: HTMLDivElement | undefined = $state();
   let chart: IChartApi | null = null;
@@ -372,19 +406,25 @@
       },
     });
 
-    if (regimeBands) {
-      const colors = calcRegimeBands(bars);
-      const band = chart.addHistogramSeries({
-        priceScaleId: "regime",
+    zoneByTime = new Map();
+    if (bg) {
+      const byKey = new Map(bg.zones.map((z) => [z.key, z]));
+      const keys = bg.classify(bars);
+      bars.forEach((b, i) => {
+        const z = keys[i] === undefined ? undefined : byKey.get(keys[i]!);
+        if (z) zoneByTime.set(b.time, z);
+      });
+      const series = chart.addHistogramSeries({
+        priceScaleId: "background",
         priceLineVisible: false,
         lastValueVisible: false,
       });
-      chart.priceScale("regime").applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
-      band.setData(
-        bars.map((b, i) => ({
+      chart.priceScale("background").applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
+      series.setData(
+        bars.map((b) => ({
           time: b.time as unknown as Time,
           value: 1,
-          color: colors[i] ?? "rgba(0,0,0,0)",
+          color: zoneByTime.get(b.time)?.color ?? "rgba(0,0,0,0)",
         })),
       );
     }
@@ -488,15 +528,15 @@
     // Month-hover spotlight -- added last so it draws on top of the candles,
     // MAs and markers: a translucent white scrim over every bar outside
     // highlightMonth, which stays untouched. A tint drawn behind the candles
-    // (tried first, on the regime scale) barely showed against the regime
-    // colors already back there; dimming everything else reads unambiguously
+    // (tried first, on the background's scale) barely showed against the
+    // background colours already there; dimming everything else reads unambiguously
     // regardless of what's underneath. Transparent (a no-op) when unset.
     spotlight = chart.addHistogramSeries({
-      priceScaleId: "regime",
+      priceScaleId: "background",
       priceLineVisible: false,
       lastValueVisible: false,
     });
-    chart.priceScale("regime").applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
+    chart.priceScale("background").applyOptions({ scaleMargins: { top: 0, bottom: 0 } });
     spotlight.setData(bars.map((b) => ({ time: b.time as unknown as Time, value: 1, color: "rgba(0,0,0,0)" })));
 
     const applyDefaultView = () => {
@@ -586,6 +626,7 @@
 
     chart.subscribeCrosshairMove((param: MouseEventParams<Time>) => {
       const t = param.time !== undefined ? timeToIso(param.time) : null;
+      hoverTime = t;
       lastCrosshairSeq = onCrosshairMove?.(t) ?? lastCrosshairSeq;
     });
 
@@ -914,7 +955,49 @@
     {#if showAlerts}
       <span class="leg" style="color:#9C27B0">● Extended</span>
     {/if}
+    {#if bg}
+      <button class="bg-chip" class:on={keyOpen} aria-expanded={keyOpen} title="What the background colours mean" onclick={openKey}>
+        <span class="bg-stripes" aria-hidden="true">
+          {#each bg.zones as z (z.key)}<i style:background={z.swatch}></i>{/each}
+        </span>
+        {bg.name}<span class="bg-i" aria-hidden="true">ⓘ</span>
+      </button>
+    {/if}
   </div>
+  {#if bg && hoverZone && !keyOpen}
+    <div class="bg-readout" aria-live="polite">
+      <em>{fmtHoverDay(hoverZone.bar.time)} · {hoverZone.bar.close.toFixed(2)}</em>
+      <span class="bg-name">{bg.name} ·</span>
+      {#if hoverZone.zone}
+        <i style:background={hoverZone.zone.swatch}></i><b>{hoverZone.zone.label}</b><span>{hoverZone.zone.rule}</span>
+      {:else}
+        <i class="none"></i><b>{bg.noZone.label}</b><span>{bg.noZone.rule}</span>
+      {/if}
+    </div>
+  {/if}
+  {#if bg && keyOpen}
+    <div class="bg-key" role="dialog" aria-label="{bg.name} key">
+      <div class="bg-key-head">
+        <b>{bg.name}</b>
+        <button class="bg-key-x" aria-label="Close" onclick={() => (keyOpen = false)}>×</button>
+      </div>
+      <p>{bg.about}</p>
+      {#each bg.zones as z (z.key)}
+        {@const n = keyCounts?.get(z.key) ?? 0}
+        <div class="bg-key-row">
+          <i style:background={z.swatch}></i>
+          <div><b>{z.label}</b><span>{z.rule}</span></div>
+          <em>{n} day{n === 1 ? "" : "s"}</em>
+        </div>
+      {/each}
+      <div class="bg-key-row">
+        <i class="none"></i>
+        <div><b>{bg.noZone.label}</b><span>{bg.noZone.rule}</span></div>
+        <em>{noZoneDays} day{noZoneDays === 1 ? "" : "s"}</em>
+      </div>
+      <div class="bg-key-foot">Days of the {history.length} loaded. Change or turn off the background from the Background menu.</div>
+    </div>
+  {/if}
   {#if viewMoved}
     <button class="reset" onclick={() => restoreView?.()} title="Reset to the default view">
       <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -967,12 +1050,15 @@
   .chart-wrap {
     position: relative;
   }
+  /* Above the chart's canvases (z-index 1-2) and the on-top band (3), so the
+     background chip in it takes a click; the legend itself ignores the
+     pointer, so hover and drag still reach the chart around the chip. */
   .legend {
     position: absolute;
     top: 6px;
     left: 10px;
     right: 56px;
-    z-index: 2;
+    z-index: 4;
     display: flex;
     flex-wrap: wrap;
     gap: 4px 14px;
@@ -980,6 +1066,157 @@
   }
   .legend.with-reset {
     right: 124px;
+  }
+  /* The background's chip: the legend ignores the pointer, this doesn't. */
+  .bg-chip {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 6px 0 4px;
+    border: 1px solid rgba(12, 13, 16, 0.14);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.9);
+    color: rgba(12, 13, 16, 0.65);
+    font-family: var(--font-sans);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.02em;
+    line-height: 16px;
+    cursor: pointer;
+  }
+  .bg-chip:hover,
+  .bg-chip.on {
+    border-color: #5b6cff;
+    color: #3644d9;
+  }
+  .bg-stripes {
+    display: inline-flex;
+    width: 18px;
+    height: 10px;
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .bg-stripes i {
+    flex: 1;
+  }
+  .bg-i {
+    font-size: 10px;
+    color: rgba(12, 13, 16, 0.4);
+  }
+  .bg-readout {
+    position: absolute;
+    top: 26px;
+    left: 10px;
+    right: 70px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.92);
+    font-size: var(--text-2xs);
+    white-space: nowrap;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .bg-readout em {
+    font-style: normal;
+    color: rgba(12, 13, 16, 0.5);
+  }
+  .bg-readout .bg-name {
+    color: rgba(12, 13, 16, 0.45);
+  }
+  .bg-readout span:last-child {
+    color: rgba(12, 13, 16, 0.6);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bg-readout i,
+  .bg-key-row i {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid rgba(12, 13, 16, 0.08);
+  }
+  .bg-readout i.none,
+  .bg-key-row i.none {
+    background: #fff;
+    border: 1px dashed rgba(12, 13, 16, 0.3);
+  }
+  .bg-key {
+    position: absolute;
+    top: 26px;
+    left: 10px;
+    z-index: 6;
+    width: min(440px, calc(100% - 80px));
+    max-height: calc(100% - 34px);
+    overflow-y: auto;
+    padding: 10px 12px 8px;
+    background: #fff;
+    border: 1px solid rgba(12, 13, 16, 0.12);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+    font-size: var(--text-xs);
+    color: var(--text);
+  }
+  .bg-key-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .bg-key-x {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: rgba(12, 13, 16, 0.06);
+    color: rgba(12, 13, 16, 0.55);
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .bg-key p {
+    margin: 3px 0 6px;
+    font-size: var(--text-2xs);
+    color: rgba(12, 13, 16, 0.55);
+    line-height: 1.45;
+  }
+  .bg-key-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 5px 0;
+    border-top: 1px solid rgba(12, 13, 16, 0.06);
+  }
+  .bg-key-row i {
+    margin-top: 2px;
+  }
+  .bg-key-row div {
+    flex: 1;
+  }
+  .bg-key-row b {
+    display: block;
+    font-weight: var(--weight-semibold);
+  }
+  .bg-key-row span {
+    color: rgba(12, 13, 16, 0.6);
+    font-size: var(--text-2xs);
+    line-height: 1.4;
+  }
+  .bg-key-row em {
+    font-style: normal;
+    font-size: var(--text-2xs);
+    color: rgba(12, 13, 16, 0.5);
+    white-space: nowrap;
+  }
+  .bg-key-foot {
+    margin-top: 4px;
+    font-size: var(--text-2xs);
+    color: rgba(12, 13, 16, 0.45);
   }
   .leg {
     font-size: var(--text-2xs);

@@ -7,6 +7,7 @@
 import { get, writable, type Writable } from "svelte/store";
 import { browser } from "$app/environment";
 import type { Timeframe } from "$lib/timeframe";
+import type { ChartBackgroundChoice } from "$lib/chartBackgrounds";
 import {
   api,
   type HistoryStatus,
@@ -434,6 +435,11 @@ export function entryHalfBars(v: unknown): number {
  *  from the D / W switch in the chart's toolbar. QQQ and the ABV strips
  *  follow it, and it's remembered for every position. */
 export const posChartTimeframe = persisted<Timeframe>("ibkr.pos.chartTimeframe", "D");
+
+/** What the index charts paint behind their candles (lib/chartBackgrounds),
+ *  from the Background menu in their toolbar: the Index MA Trend by default,
+ *  or none. One choice for every chart that offers it. */
+export const chartBackgroundChoice = persisted<ChartBackgroundChoice>("ibkr.chart.background", "indexMaTrend");
 
 export type BreadthMode = "columns" | "days";
 

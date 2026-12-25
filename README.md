@@ -219,6 +219,32 @@ the same switch.
   needs about four years of prices. The weekly chart therefore fetches about
   five years of history. The entry-line presets read ±2w, ±5w and ±10w.
 
+## Chart background (Index MA Trend)
+
+The QQQ charts (in the side panel, on the full position page, and on the
+Positions and Overview pages) tint the days behind the candles with the
+**Index MA Trend**: one colour per day, from the close and the four averages
+on the chart. It's a port of a TradingView background script.
+
+| Colour | Name | When |
+|---|---|---|
+| Faint blue | Power trend | Close above EMA 20 and MA 200, with EMA 20 above MA 50 above MA 200 |
+| Faint green | Uptrend | Close above EMA 20 and MA 50, and EMA 9 above EMA 20 |
+| Blue column | 9/20 cross above MA 50 | EMA 9 crossed above EMA 20 that day, close above MA 50 |
+| Green column | 9/20 cross | The same cross before MA 50 exists (the first 50 days of data) |
+| Faint red | Below MA 50 | Close under MA 50; beats every other rule |
+
+When two rules match, the later one in that list wins. A day no rule matches
+has no colour.
+
+- The **Background** menu in the chart's toolbar picks the background, or
+  **None**. The choice is remembered and shared by every chart with the menu.
+- The **Index MA Trend ⓘ** chip in the chart's legend opens the key: each
+  colour, its rule, and how many of the loaded days it covers.
+- Hovering a day names its colour and why, under the legend.
+- More backgrounds can join the menu later: each is one entry in
+  `src/lib/chartBackgrounds.ts`.
+
 ## Searching the Positions table
 
 The box in the middle of the Positions table's top row looks in each
@@ -481,6 +507,7 @@ frontend/
   src/lib/components/BreadthPane.svelte   one breadth strip under a price chart
   src/lib/components/PositionsBrowser.svelte   the Positions table with its side panel, for any page
   src/lib/positionSearch.ts               the table's search: symbol, journal tags, note
+  src/lib/chartBackgrounds.ts            chart backgrounds (Index MA Trend) for the Background menu
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram, with the Positions filters

@@ -1,16 +1,17 @@
 <script lang="ts">
   /**
    * A benchmark index's price chart -- ui-reference's TickerHero, unchanged:
-   * same SymbolChart (regime bands on, unlike the position detail page's
-   * default), same 1M/3M/6M/1Y/YTD tile row. Meant to sit above MonthlyPnL
+   * same SymbolChart (with the chosen background, the Index MA Trend by
+   * default, and the Background menu to change it), same 1M/3M/6M/1Y/YTD tile row. Meant to sit above MonthlyPnL
    * on the Overview page so the two can be visually compared; `highlightMonth`
    * is threaded straight through to SymbolChart so a month hovered in
    * MonthlyPnL spotlights the same month here too.
    */
   import { fmtPriceLike, num } from "$lib/format";
   import type { OHLCVBar } from "$lib/api";
-  import { period } from "$lib/stores";
+  import { chartBackgroundChoice, period } from "$lib/stores";
   import SymbolChart from "./SymbolChart.svelte";
+  import ChartBackgroundMenu from "./ChartBackgroundMenu.svelte";
 
   interface Props {
     symbol: string;
@@ -206,6 +207,7 @@
         {#if lastClose !== null}
           <span class="idx-price">{fmtPriceLike(num(lastClose), "USD", 2)}</span>
         {/if}
+        <span class="idx-bg"><ChartBackgroundMenu /></span>
       </div>
       <div class="idx-big">
         <div class="idx-big-val {activeRow.value === null ? '' : activeRow.value >= 0 ? 'pos' : 'neg'}">
@@ -223,7 +225,7 @@
         {focusRange}
         {bandRange}
         {highlightMonth}
-        regimeBands
+        background={$chartBackgroundChoice}
         apsPane
         extendedAlerts
         {breadth}
@@ -248,6 +250,10 @@
 </div>
 
 <style>
+  .idx-bg {
+    margin-left: 10px;
+    align-self: center;
+  }
   .panel {
     background: var(--surface);
     border: 1px solid var(--border-05);

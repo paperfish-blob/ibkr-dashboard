@@ -158,7 +158,9 @@ export function parabolicAlerts(
 }
 
 /**
- * Regime background colours, ported from the TradingView bgcolor block.
+ * Index MA Trend: the chart background, one colour per day, ported from the
+ * TradingView bgcolor block. Its colours, by zone (see indexMaTrend below;
+ * lib/chartBackgrounds names each zone for the legend and key).
  *
  * Pine's color.green is #4CAF50, color.blue #2196F3 and color.red #FF5252, so the
  * script's color.rgb(...) values are those same hues at different transparencies —
@@ -177,7 +179,7 @@ export function parabolicAlerts(
  * a tint regardless of hue. At 0.40 this composites to rgb(168,193,247) over the white
  * background, L* 78, a clear 22 points off the page and 8x the powertrend band's 0.05.
  */
-export const REGIME_COLORS = {
+export const INDEX_MA_TREND_COLORS = {
   trend:      "rgba(76, 175, 79, 0.10)",   // color.rgb(76,175,79, 90)
   powertrend: "rgba(33, 149, 243, 0.05)",  // color.rgb(33,149,243, 95)
   crossUp:    "#4CAF50",                   // color.green
@@ -185,8 +187,11 @@ export const REGIME_COLORS = {
   below50:    "rgba(255, 82, 82, 0.05)",   // color.rgb(255,82,82, 95)
 } as const;
 
+/** The zones of the Index MA Trend, one per rule. */
+export type IndexMaTrendZone = keyof typeof INDEX_MA_TREND_COLORS;
+
 /**
- * One background colour per bar, or undefined where no rule matched.
+ * Index MA Trend: the zone of each bar, or undefined where no rule matched.
  *
  * The five rules are applied in the script's own order and overwrite each other, because
  * Pine's sequential `if`s mean the LAST match wins — price_below_50 is last and so beats a
@@ -196,7 +201,7 @@ export const REGIME_COLORS = {
  * Pine treats na comparisons as false, but JS coerces null to 0, so `null < src` would be
  * true and silently paint the warmup bars.
  */
-export function regimeBands(bars: OHLCVBar[]): (string | undefined)[] {
+export function indexMaTrend(bars: OHLCVBar[]): (IndexMaTrendZone | undefined)[] {
   const closes = bars.map((b) => b.close);
   const ema9 = calcEMA(closes, 9);
   const ema20 = calcEMA(closes, 20);
@@ -225,13 +230,13 @@ export function regimeBands(bars: OHLCVBar[]): (string | undefined)[] {
       e20 !== null && m50 !== null && e9 !== null && src > e20 && src > m50 && e9 > e20;
     const priceBelow50 = m50 !== null && src < m50;
 
-    let color: string | undefined;
-    if (trendContinuation) color = REGIME_COLORS.trend;
-    if (powertrendContinuation) color = REGIME_COLORS.powertrend;
-    if (crossUp9_20) color = REGIME_COLORS.crossUp;
-    if (crossUp9_20AndAbove50) color = REGIME_COLORS.crossUp50;
-    if (priceBelow50) color = REGIME_COLORS.below50;
-    return color;
+    let zone: IndexMaTrendZone | undefined;
+    if (trendContinuation) zone = "trend";
+    if (powertrendContinuation) zone = "powertrend";
+    if (crossUp9_20) zone = "crossUp";
+    if (crossUp9_20AndAbove50) zone = "crossUp50";
+    if (priceBelow50) zone = "below50";
+    return zone;
   });
 }
 
@@ -301,7 +306,7 @@ export const APS_COLORS: Record<number, string> = {
  *     clamped to max(0, i - maxBars)…i-1 and bar 0 can never signal.
  *
  * Zero means "no signal" rather than null: the caller feeds this straight to a histogram
- * series, and a dense series is what preserves the chart's bar spacing (see regimeBands).
+ * series, and a dense series is what preserves the chart's bar spacing (see indexMaTrend).
  */
 export function absolutePriceStrength(bars: OHLCVBar[]): { up: number[]; down: number[] } {
   const up = new Array<number>(bars.length).fill(0);
