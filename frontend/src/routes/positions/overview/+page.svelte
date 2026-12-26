@@ -8,6 +8,12 @@
    *
    * Scoped to closed positions only (a still-open position has nothing
    * realized to bucket yet), same as PositionHeadlineStat's total.
+   *
+   * Carry-ins come from the API (overviewPositions), by this page's own
+   * Carry-in only (overviewCarryInOnly) and the shared Group by: only them
+   * while it's on, none under Entry date, all of them under Exit date
+   * (lib/positionFilters carryInModeFor). Every part of the page reads that
+   * one answer, the headline and the top lists included.
    */
   import { onMount } from "svelte";
   import { browser } from "$app/environment";
@@ -26,6 +32,7 @@
   import { priceChanges } from "$lib/priceChange";
   import {
     applyPositionFilters,
+    carryInModeFor,
     categoryCounts,
     clearFilters,
     clipToPeriod,
@@ -38,16 +45,18 @@
   } from "$lib/positionFilters";
   import IndexBenchmark from "$lib/components/IndexBenchmark.svelte";
   import TopPositions from "$lib/components/TopPositions.svelte";
+  import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import SkeletonCard from "$lib/components/SkeletonCard.svelte";
   import AlertBar from "$lib/components/AlertBar.svelte";
   import PeriodPicker from "$lib/components/PeriodPicker.svelte";
   import { api, type OHLCVBar, type CumulativePoint, type Position } from "$lib/api";
   import { num } from "$lib/format";
   import {
-    positions,
-    positionsLoading,
-    positionsError,
-    refreshPositions,
+    overviewPositions,
+    overviewPositionsLoading,
+    overviewPositionsError,
+    refreshOverviewPositions,
+    overviewCarryInOnly,
     setPeriod,
     period,
     posGroupBy,
@@ -77,6 +86,7 @@
     // page's own chart/table reads better bucketed by when a position was
     // opened, so that's the view arriving here should always start on.
     posGroupBy.set("entry");
+    overviewCarryInOnly.set(false);
     monthlyPnlView.set("charts");
     clearFilters(overviewFilters);
     // Nothing else rewrites this page's URL, so `reset=1` would otherwise
@@ -87,6 +97,14 @@
   if (browser) handleReset(page.url);
   afterNavigate(({ to }) => {
     if (to) handleReset(to.url);
+  });
+
+  // Which carry-ins to ask the API for; a year change, a switch of either,
+  // the poll and Refresh each ask again.
+  const carryInMode = $derived(carryInModeFor($overviewCarryInOnly, $posGroupBy));
+  $effect(() => {
+    void $period;
+    void refreshOverviewPositions(carryInMode);
   });
 
   const GROUP_BY = [
@@ -102,12 +120,12 @@
   let qqqLookbackDays = $state(IDX_LOOKBACK_MIN_DAYS);
 
   const coverage = $derived.by(() => {
-    const years = $positions?.years_covered ?? [];
-    if ($positions?.period !== "all" || years.length <= 1) return null;
+    const years = $overviewPositions?.years_covered ?? [];
+    if ($overviewPositions?.period !== "all" || years.length <= 1) return null;
     return `Covering ${years.slice().sort().join(", ")} — add more on the History page.`;
   });
 
-  const currency = $derived($positions?.positions[0]?.currency ?? "USD");
+  const currency = $derived($overviewPositions?.positions[0]?.currency ?? "USD");
 
   // Closed positions only, bucketed by exit_date or open_date depending on
   // groupBy, shaped exactly like PnLResponse's own daily series so
@@ -139,7 +157,7 @@
     });
   }
 
-  const series = $derived($positions ? buildSeries($positions.positions, $posGroupBy) : []);
+  const series = $derived($overviewPositions ? buildSeries($overviewPositions.positions, $posGroupBy) : []);
 
   // "YYYY-MM" -> wins/total among that month's closed positions, under the
   // same date/groupBy rules as buildSeries above (dropped rather than
@@ -162,7 +180,7 @@
     return rates;
   }
 
-  const winRates = $derived($positions ? buildWinRates($positions.positions, $posGroupBy) : new Map());
+  const winRates = $derived($overviewPositions ? buildWinRates($overviewPositions.positions, $posGroupBy) : new Map());
 
   // "YYYY-MM" -> aggregate win/loss dollars among that month's closed
   // positions, under the same date/groupBy rules as buildWinRates above --
@@ -194,7 +212,7 @@
     return stats;
   }
 
-  const rrStats = $derived($positions ? buildRRStats($positions.positions, $posGroupBy) : new Map());
+  const rrStats = $derived($overviewPositions ? buildRRStats($overviewPositions.positions, $posGroupBy) : new Map());
 
   // "YYYY-MM" -> the longest run of consecutive winning positions and the
   // longest run of consecutive losing positions within that month, walked
@@ -259,7 +277,7 @@
     return result;
   }
 
-  const streaks = $derived($positions ? buildStreaks($positions.positions, $posGroupBy) : new Map());
+  const streaks = $derived($overviewPositions ? buildStreaks($overviewPositions.positions, $posGroupBy) : new Map());
 
   // The Filters popover -- the Positions page's, with this page's own state
   // (overviewFilters) -- filters the Monthly P&L card only: the headline,
@@ -270,7 +288,7 @@
   const dateOf = (p: Position) => ($posGroupBy === "exit" ? p.exit_date : p.open_date);
 
   /** The positions the card buckets: closed, with the date it groups by. */
-  const cardPool = $derived(($positions?.positions ?? []).filter((p) => !p.is_open && dateOf(p)));
+  const cardPool = $derived(($overviewPositions?.positions ?? []).filter((p) => !p.is_open && dateOf(p)));
   // The journal, for the Filters popover's tags section.
   void ensureJournal();
   $effect(() => loadPriceChanges(cardPool, $cardFilterValues.changeRules));
@@ -338,21 +356,23 @@
     const dateFrom = v.dateFrom && v.dateFrom > monthStart ? v.dateFrom : monthStart;
     const dateTo = v.dateTo && v.dateTo < monthEnd ? v.dateTo : monthEnd;
     const params = filterParams({ ...v, dateFrom, dateTo }).join("&");
-    return `/positions?year=${y}&filter=closed&groupBy=${$posGroupBy}&${params}`;
+    // Carry-in only goes along too, so Positions asks the API for the same set.
+    const carryIn = $overviewCarryInOnly ? 1 : 0;
+    return `/positions?year=${y}&filter=closed&groupBy=${$posGroupBy}&carryIn=${carryIn}&${params}`;
   }
 
   async function handleRefresh() {
     refreshing = true;
     try {
-      await refreshPositions();
+      await refreshOverviewPositions(carryInMode);
     } finally {
       refreshing = false;
     }
   }
 
   onMount(() => {
-    refreshPositions();
-    const id = setInterval(() => refreshPositions(), POLL_MS);
+    // The first request is the $effect above's.
+    const id = setInterval(() => refreshOverviewPositions(carryInMode), POLL_MS);
     return () => clearInterval(id);
   });
 </script>
@@ -368,6 +388,12 @@
     {refreshing}
   >
     {#snippet right()}
+      <CarryInToggle
+        active={$overviewCarryInOnly}
+        count={$overviewPositions?.carry_in_count ?? 0}
+        groupBy={$posGroupBy}
+        onToggle={() => overviewCarryInOnly.update((v) => !v)}
+      />
       <SegToggle
         label="Group by"
         options={GROUP_BY}
@@ -378,22 +404,22 @@
     {/snippet}
   </PageHeader>
 
-  <AlertBar messages={[$positionsError, $positions?.flex_error]} />
+  <AlertBar messages={[$overviewPositionsError, $overviewPositions?.flex_error]} />
 
   {#if coverage}
     <div class="coverage">{coverage}</div>
   {/if}
 
-  {#if $positionsLoading && !$positions}
+  {#if $overviewPositionsLoading && !$overviewPositions}
     <SkeletonCard height={168} rows={2} />
     <div class="gap"></div>
     <SkeletonCard height={360} rows={4} />
-  {:else if $positions}
-    <PositionHeadlineStat data={$positions} groupBy={$posGroupBy} {currency} />
+  {:else if $overviewPositions}
+    <PositionHeadlineStat data={$overviewPositions} groupBy={$posGroupBy} {currency} />
     <div class="gap"></div>
     <CumulativeChart {series} {currency} caption={cumCaption} />
     <div class="gap"></div>
-    <OpenPositionCountPanel positions={$positions.positions} showRangeSelector />
+    <OpenPositionCountPanel positions={$overviewPositions.positions} showRangeSelector />
     <div class="gap"></div>
     <div class="side-grid">
       <MonthlyPnL
@@ -436,9 +462,9 @@
     </div>
     <div class="gap"></div>
     <div class="side-grid">
-      <TopPositions positions={$positions.positions} {currency} mode="win" {topN} onTopNChange={(n) => (topN = n)} />
+      <TopPositions positions={$overviewPositions.positions} {currency} mode="win" {topN} onTopNChange={(n) => (topN = n)} />
       <TopPositions
-        positions={$positions.positions}
+        positions={$overviewPositions.positions}
         {currency}
         mode="loss"
         {topN}

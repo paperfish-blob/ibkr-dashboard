@@ -341,6 +341,11 @@ unknown. The Positions table marks it **Carry-in**.
   poll and Refresh each ask again. The button's count is `carry_in_count`.
 - Positions Stats asks the same way, with its own **Carry-in only** (off
   unless switched) and its own Group by.
+- Positions Overview asks the same way too, with its own **Carry-in only**
+  (off unless switched) and the Group by it shares with Positions. Every
+  part of the page follows the answer: under Entry date the headline's
+  Total realized and the top winners and losers leave carry-ins out as well
+  as the charts. A month's link to Positions carries Carry-in only along.
 - The other positions pages share one `include` answer and hide carry-ins
   themselves where they need to (`carryInMatches` in
   `frontend/src/lib/positionFilters.ts`). Open Positions leaves them out and

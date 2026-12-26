@@ -115,7 +115,8 @@
     const symbols = qs.get("symbols");
     if (symbols) posSymbols.set(symbols.split(",").filter(Boolean));
 
-    if (qs.get("carryIn") === "1") posCarryInOnly.set(true);
+    const carryIn = qs.get("carryIn");
+    if (carryIn === "1" || carryIn === "0") posCarryInOnly.set(carryIn === "1");
 
     const groupBy = qs.get("groupBy");
     if (groupBy === "exit" || groupBy === "entry") posGroupBy.set(groupBy);

@@ -129,6 +129,13 @@ export const positionsPageLoading = positionsPageFeed.loading;
 export const positionsPageError = positionsPageFeed.error;
 export const refreshPositionsPage = positionsPageFeed.refresh;
 
+/** Positions Overview's own response. */
+const overviewPositionsFeed = positionsFeed();
+export const overviewPositions = overviewPositionsFeed.data;
+export const overviewPositionsLoading = overviewPositionsFeed.loading;
+export const overviewPositionsError = overviewPositionsFeed.error;
+export const refreshOverviewPositions = overviewPositionsFeed.refresh;
+
 /** Positions Stats' own response. */
 const statsPositionsFeed = positionsFeed();
 export const statsPositions = statsPositionsFeed.data;
@@ -442,6 +449,10 @@ export const statsFilters = positionFilterStores("ibkr.posStats");
  *  open position counts by what it has realized so far; one that has sold
  *  nothing yet has nothing to count. */
 export const statsFilter = persisted<PosFilter>("ibkr.posStats.filter", "closed");
+/** Positions Overview's Carry-in only -- its own, apart from the Positions
+ *  page's (though Group by is shared), and off unless switched
+ *  (lib/positionFilters carryInModeFor). */
+export const overviewCarryInOnly = persisted<boolean>("ibkr.posOverview.carryInOnly", false);
 /** Positions Stats' Carry-in only -- its own, apart from the Positions
  *  page's, and off unless switched (lib/positionFilters carryInModeFor). */
 export const statsCarryInOnly = persisted<boolean>("ibkr.posStats.carryInOnly", false);
