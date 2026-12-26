@@ -1,6 +1,8 @@
 <script lang="ts">
   /**
-   * Positions Stats: statistics over the closed positions, starting with how
+   * Positions Stats: statistics over the positions -- closed only unless the
+   * header's All / Open only / Closed only (statsFilter) says otherwise, an
+   * open one counted by what it has realized so far -- starting with how
    * big the wins and losses are (ReturnHistogram). The same symbol pills and
    * Filters popover as Positions, with their own stores (statsFilters,
    * statsSymbols), so filtering here never changes the Positions page.
@@ -45,11 +47,13 @@
     positionsError,
     refreshPositions,
     period,
+    statsFilter,
     statsFilters,
     statsSymbols,
     statsUnit,
     statsPhaseView,
     statsGroupBy,
+    type PosFilter,
     type PosGroupBy,
     type StatsUnit,
   } from "$lib/stores";
@@ -67,6 +71,12 @@
   } from "$lib/positionFilters";
 
   const POLL_MS = 30_000;
+  const FILTERS = [
+    { label: "All", value: "all" },
+    { label: "Open only", value: "open" },
+    { label: "Closed only", value: "closed" },
+  ];
+  const WHAT: Record<PosFilter, string> = { all: "positions", open: "open positions", closed: "closed positions" };
   const GROUP_BY = [
     { label: "Entry date", value: "entry" },
     { label: "Exit date", value: "exit" },
@@ -79,6 +89,7 @@
   function handleReset(url: URL) {
     if (url.searchParams.get("reset") !== "1") return;
     clearFilters(statsFilters);
+    statsFilter.set("closed");
     statsSymbols.set([]);
     selectedBin = null;
     phasePick = null;
@@ -96,14 +107,25 @@
 
   const currency = $derived($positions?.positions[0]?.currency ?? "USD");
 
-  // Closed positions, less cash (currency conversion). In % of cost a
-  // carry-in is left out too: what it cost is unknown (lib/positionReturn).
-  // R needs only the P&L, so there it counts.
-  const closed = $derived(
-    ($positions?.positions ?? []).filter((p) => !p.is_open && p.realized_pnl !== null && p.asset_category !== "CASH"),
+  // The positions the status switch keeps, less cash (currency conversion)
+  // and anything with nothing realized yet -- an open position counts by
+  // what it has sold so far. In % of cost a carry-in is left out too, what
+  // it cost being unknown, and so is an open one, not finished
+  // (lib/positionReturn). R needs only the P&L, so there both count.
+  const counted = $derived(
+    ($positions?.positions ?? []).filter(
+      (p) =>
+        p.realized_pnl !== null &&
+        p.asset_category !== "CASH" &&
+        ($statsFilter === "all" || p.is_open === ($statsFilter === "open")),
+    ),
   );
-  const pool = $derived($statsUnit === "pct" ? closed.filter((p) => positionReturn(p) !== null) : closed);
-  const leftOut = $derived(closed.length - pool.length);
+  const pool = $derived($statsUnit === "pct" ? counted.filter((p) => positionReturn(p) !== null) : counted);
+  const leftOutOpen = $derived(
+    $statsUnit === "pct" ? counted.filter((p) => p.is_open && positionReturn(p) === null).length : 0,
+  );
+  const leftOut = $derived(counted.length - pool.length - leftOutOpen);
+  const what = $derived(WHAT[$statsFilter]);
 
   const symbolCounts = $derived.by(() => {
     const m = new Map<string, number>();
@@ -200,9 +222,10 @@
 <svelte:head><title>Positions Stats · IBKR Realized P&L</title></svelte:head>
 
 <div class="page">
-  <PageHeader eyebrow="Round-trip P&amp;L · closed positions" title="Positions Stats" sticky onRefresh={handleRefresh} {refreshing}>
+  <PageHeader eyebrow="Round-trip P&amp;L · {what}" title="Positions Stats" sticky onRefresh={handleRefresh} {refreshing}>
     {#snippet right()}
       <PeriodPicker />
+      <SegToggle options={FILTERS} active={$statsFilter} onChange={(v) => statsFilter.set(v as PosFilter)} />
     {/snippet}
   </PageHeader>
 
@@ -237,6 +260,8 @@
       filtered={isFiltered}
       {currency}
       {leftOut}
+      {leftOutOpen}
+      {what}
       selected={selectedBin}
       onSelect={selectBin}
     >
@@ -250,6 +275,7 @@
     <div class="gap"></div>
     <PhaseMonthly
       positions={shown}
+      {what}
       view={$statsPhaseView}
       onView={(v) => statsPhaseView.set(v)}
       groupBy={$statsGroupBy}

@@ -392,6 +392,11 @@ export const posFilters = positionFilterStores("ibkr.pos");
 export const overviewFilters = positionFilterStores("ibkr.posOverview");
 /** The Positions Stats page's -- its own, like the Monthly P&L card's. */
 export const statsFilters = positionFilterStores("ibkr.posStats");
+/** The Positions Stats page's All / Open only / Closed only -- its own,
+ *  apart from the Positions page's, and Closed only unless switched. An
+ *  open position counts by what it has realized so far; one that has sold
+ *  nothing yet has nothing to count. */
+export const statsFilter = persisted<PosFilter>("ibkr.posStats.filter", "closed");
 /** The Positions Stats page's symbol pills (empty: every symbol). */
 export const statsSymbols = persisted<string[]>("ibkr.posStats.symbols", []);
 /** What the Positions Stats histogram measures each position in: R (its

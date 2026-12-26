@@ -326,7 +326,10 @@ positions whose note says both.
 ## Positions Stats
 
 **Positions Stats** in the nav shows statistics over your closed positions.
-It starts with one chart, **How big your wins and losses are**: one bar per
+**All / Open only / Closed only** in the header, Closed only unless switched,
+adds open positions: one counts by the P&L it has realized so far, so only
+those that have sold part of their shares show up. The page remembers it,
+apart from the Positions page's. It starts with one chart, **How big your wins and losses are**: one bar per
 slice of each position's result, losses red and wins green. A switch on the
 card picks the unit, and the page remembers it:
 
@@ -339,12 +342,12 @@ card picks the unit, and the page remembers it:
   everything past them. Hovering a bar also shows its range in dollars.
 - **% of cost** is realized P&L ÷ what the position cost to open (each
   entry's quantity × price), one bar per percent from −10% to +10%. A
-  carry-in, opened before the loaded statements, has no known cost, so it's
-  left out here and the card says how many. R needs only the P&L, so in R
-  carry-ins count.
+  carry-in, opened before the loaded statements, has no known cost, and an
+  open position isn't finished, so both are left out here and the card says
+  how many. R needs only the P&L, so in R they count.
 
-Either way it's before commission, like the P&L itself, and open positions
-and cash conversions aren't counted.
+Either way it's before commission, like the P&L itself, and cash
+conversions aren't counted.
 
 - Dashed lines mark the average loss and the average win. In R the summary
   under the chart says how many losses stayed within 1R, how many went past

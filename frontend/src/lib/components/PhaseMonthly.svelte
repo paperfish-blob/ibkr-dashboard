@@ -71,8 +71,11 @@
   import { qqqAtEntry } from "$lib/qqqAtEntry";
 
   interface Props {
-    /** The closed positions to count, after the page's filters. */
+    /** The positions to count, after the page's filters. */
     positions: ModPosition[];
+    /** What they are, by the page's status switch: "closed positions",
+     *  "open positions" or "positions". */
+    what?: string;
     view: StatsPhaseView;
     onView?: (view: StatsPhaseView) => void;
     /** Which month each position counts in: bought (entry) or sold (exit). */
@@ -81,7 +84,8 @@
     selected?: PhasePick | null;
     onSelect?: (pick: PhasePick | null) => void;
   }
-  let { positions, view, onView, groupBy, currency = "USD", selected = null, onSelect }: Props = $props();
+  let { positions, what = "closed positions", view, onView, groupBy, currency = "USD", selected = null, onSelect }: Props =
+    $props();
   const monthWord = $derived(groupBy === "entry" ? "bought" : "sold");
 
   const VIEWS = [
@@ -265,7 +269,7 @@
         </span>
       </div>
       {#if rows.length}
-        <div class="counts"><b>{rows.length}</b> closed positions · the month you {monthWord}</div>
+        <div class="counts"><b>{rows.length}</b> {what} · the month you {monthWord}</div>
         <div class="hint">Hover a month for its numbers, click it to list its positions</div>
       {/if}
     </div>
@@ -275,7 +279,7 @@
     {#if !$qqqAtEntry.ok}
       <div class="empty">Loading QQQ's daily prices…</div>
     {:else if !rows.length}
-      <div class="empty">No closed positions with a QQQ phase match these filters.</div>
+      <div class="empty">No {what} with a QQQ phase match these filters.</div>
     {:else}
       <div class="cards">
         {#each cards as c (c.key ?? "all")}
@@ -352,7 +356,7 @@
       </div>
       {#if leftOut > 0}
         <div class="note">
-          {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: no QQQ phase on the day
+          {leftOut} position{leftOut === 1 ? " is" : "s are"} left out: no QQQ phase on the day
           {leftOut === 1 ? "it was" : "they were"} {monthWord} ({#if groupBy === "entry"}opened before the loaded statements, or
           {/if}before QQQ has 200 days of prices).
         </div>

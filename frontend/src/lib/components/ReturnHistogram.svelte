@@ -81,6 +81,11 @@
     banner?: Snippet;
     /** How many closed positions have no % (carry-ins), for the note. */
     leftOut?: number;
+    /** How many open positions have no % (not finished), for the note. */
+    leftOutOpen?: number;
+    /** What the positions are, by the page's status switch: "closed
+     *  positions", "open positions" or "positions". */
+    what?: string;
   }
   let {
     items,
@@ -94,6 +99,8 @@
     onSelect,
     banner,
     leftOut = 0,
+    leftOutOpen = 0,
+    what = "closed positions",
   }: Props = $props();
 
   const UNITS = [
@@ -194,7 +201,7 @@
         </div>
       {/if}
       <div class="counts">
-        <b>{items.length}</b>{filtered ? ` of ${base.length}` : ""} closed positions · <b>{losses.length}</b> losses ·
+        <b>{items.length}</b>{filtered ? ` of ${base.length}` : ""} {what} · <b>{losses.length}</b> losses ·
         <b>{wins.length}</b> wins
       </div>
       <div class="hint">Hover a bar for its numbers, click it to list its positions</div>
@@ -265,7 +272,7 @@
         None of these positions lost money, so there's no average loss to measure 1R by. Switch to % of cost to see
         them.
       {:else if items.length === 0}
-        No closed positions match these filters.
+        No {what} match these filters.
       {:else}
         {#if isR}
           <b>{smallLosses} of {losses.length}</b> loss{losses.length === 1 ? "" : "es"} stayed within 1R
@@ -288,10 +295,17 @@
           </span>
         {/if}
       {/if}
-      {#if !isR && leftOut > 0}
+      {#if !isR && leftOut + leftOutOpen > 0}
         <span class="sub">
-          {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: opened before the loaded statements, so
-          what {leftOut === 1 ? "it" : "they"} cost is unknown. In R they're counted.
+          {#if leftOut > 0}
+            {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: opened before the loaded statements, so
+            what {leftOut === 1 ? "it" : "they"} cost is unknown.
+          {/if}
+          {#if leftOutOpen > 0}
+            {leftOutOpen} open position{leftOutOpen === 1 ? " is" : "s are"} left out: not finished, so
+            {leftOutOpen === 1 ? "it has" : "they have"} no % of cost yet.
+          {/if}
+          In R they're counted.
         </span>
       {/if}
     </div>
