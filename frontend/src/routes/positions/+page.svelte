@@ -181,7 +181,8 @@
     if ($posFilter !== "all") parts.push(`filter=${$posFilter}`);
     if ($posSymbols.length > 0) parts.push(`symbols=${$posSymbols.join(",")}`);
     if ($posCarryInOnly) parts.push("carryIn=1");
-    if ($posGroupBy !== "entry") parts.push(`groupBy=${$posGroupBy}`);
+    // Always in the link, Entry date (the default) too, so it says which.
+    parts.push(`groupBy=${$posGroupBy}`);
     if (!$posStreakIncludePartial) parts.push("partials=0");
     parts.push(...filterParams($posFilterValues));
 
