@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Best or worst closed trades by realized P&L, ranked list -- same row
+   * Best or worst trades by realized P&L, ranked list -- same row
    * language as PositionsTable (a symbol link straight to the position's
    * detail page), with a size-scaled tint behind each row so the ranking
    * still reads before you've checked the numbers themselves. One component
@@ -14,7 +14,10 @@
   const N_OPTIONS = [5, 10, 20] as const;
 
   interface Props {
+    /** The positions to rank, as the page's status switch keeps them. */
     positions: Position[];
+    /** What they are: "closed positions", "open positions" or "positions". */
+    what?: string;
     currency?: string;
     mode: "win" | "loss";
     /** Controlled from outside so wins and losses can share one Top N
@@ -24,11 +27,12 @@
     /** Only one of a wins/losses pair needs to render the control itself. */
     showControl?: boolean;
   }
-  let { positions, currency = "USD", mode, topN, onTopNChange, showControl = true }: Props = $props();
+  let { positions, what = "closed positions", currency = "USD", mode, topN, onTopNChange, showControl = true }: Props =
+    $props();
 
   const rows = $derived(
     positions
-      .filter((p) => !p.is_open && p.realized_pnl !== null && (mode === "win" ? num(p.realized_pnl) > 0 : num(p.realized_pnl) < 0))
+      .filter((p) => p.realized_pnl !== null && (mode === "win" ? num(p.realized_pnl) > 0 : num(p.realized_pnl) < 0))
       .sort((a, b) => (mode === "win" ? num(b.realized_pnl) - num(a.realized_pnl) : num(a.realized_pnl) - num(b.realized_pnl)))
       .slice(0, topN),
   );
@@ -46,7 +50,7 @@
       <div class="eyebrow">Positions overview</div>
       <div class="title">{mode === "win" ? "Top wins" : "Top losses"}</div>
       <div class="caption">
-        {mode === "win" ? "Best" : "Worst"} closed trades by realized P&amp;L, in this view
+        {mode === "win" ? "Best" : "Worst"} {what} by realized P&amp;L, in this view
       </div>
     </div>
     {#if showControl}
@@ -61,7 +65,7 @@
   </div>
 
   {#if rows.length === 0}
-    <div class="empty">No {mode === "win" ? "winning" : "losing"} closed positions in this view.</div>
+    <div class="empty">No {mode === "win" ? "winning" : "losing"} {what} in this view.</div>
   {:else}
     <div class="body">
       {#each rows as p, i (p.symbol + (p.open_date ?? "") + p.open_time + (p.exit_date ?? ""))}

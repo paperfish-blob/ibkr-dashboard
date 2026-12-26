@@ -6,8 +6,11 @@
    * position's exit date or its entry date, via the same posGroupBy store
    * the Positions list page's table already groups its day bands by.
    *
-   * Scoped to closed positions only (a still-open position has nothing
-   * realized to bucket yet), same as PositionHeadlineStat's total.
+   * Closed positions only unless the header's All / Open only / Closed only
+   * (overviewFilter) says otherwise: an open position counts by what it has
+   * realized so far, and one that has sold nothing yet has nothing to
+   * bucket. The headline, charts, Monthly card and top lists all read that
+   * one set (`counted`); the open-position count keeps every position.
    *
    * Carry-ins come from the API (overviewPositions), by this page's own
    * Carry-in only (overviewCarryInOnly) and the shared Group by: only them
@@ -57,9 +60,11 @@
     overviewPositionsError,
     refreshOverviewPositions,
     overviewCarryInOnly,
+    overviewFilter,
     setPeriod,
     period,
     posGroupBy,
+    type PosFilter,
     type PosGroupBy,
     monthlyPnlView,
     type MonthlyPnlView,
@@ -87,6 +92,7 @@
     // opened, so that's the view arriving here should always start on.
     posGroupBy.set("entry");
     overviewCarryInOnly.set(false);
+    overviewFilter.set("closed");
     monthlyPnlView.set("charts");
     clearFilters(overviewFilters);
     // Nothing else rewrites this page's URL, so `reset=1` would otherwise
@@ -127,7 +133,23 @@
 
   const currency = $derived($overviewPositions?.positions[0]?.currency ?? "USD");
 
-  // Closed positions only, bucketed by exit_date or open_date depending on
+  const FILTERS = [
+    { label: "All", value: "all" },
+    { label: "Open only", value: "open" },
+    { label: "Closed only", value: "closed" },
+  ];
+  const WHAT: Record<PosFilter, string> = { all: "positions", open: "open positions", closed: "closed positions" };
+  const what = $derived(WHAT[$overviewFilter]);
+
+  /** The positions the page counts: those the status switch keeps that
+   *  have realized something -- an open one by what it has sold so far. */
+  const counted = $derived(
+    ($overviewPositions?.positions ?? []).filter(
+      (p) => p.realized_pnl !== null && ($overviewFilter === "all" || p.is_open === ($overviewFilter === "open")),
+    ),
+  );
+
+  // The counted positions, bucketed by exit_date or open_date depending on
   // groupBy, shaped exactly like PnLResponse's own daily series so
   // CumulativeChart and MonthlyPnL need no changes to consume it -- a
   // position without the relevant date (a still-open position has no
@@ -136,7 +158,6 @@
     const dateOf = groupBy === "exit" ? (p: Position) => p.exit_date : (p: Position) => p.open_date;
     const buckets = new Map<string, { pnl: number; count: number }>();
     for (const p of all) {
-      if (p.is_open) continue;
       const d = dateOf(p);
       if (!d) continue;
       const b = buckets.get(d) ?? { pnl: 0, count: 0 };
@@ -157,9 +178,9 @@
     });
   }
 
-  const series = $derived($overviewPositions ? buildSeries($overviewPositions.positions, $posGroupBy) : []);
+  const series = $derived($overviewPositions ? buildSeries(counted, $posGroupBy) : []);
 
-  // "YYYY-MM" -> wins/total among that month's closed positions, under the
+  // "YYYY-MM" -> wins/total among that month's counted positions, under the
   // same date/groupBy rules as buildSeries above (dropped rather than
   // guessed when the relevant date is unknown) -- kept separate from
   // `series` since win rate isn't a sum like P&L or a count, it needs the
@@ -168,7 +189,6 @@
     const dateOf = groupBy === "exit" ? (p: Position) => p.exit_date : (p: Position) => p.open_date;
     const rates = new Map<string, { wins: number; total: number }>();
     for (const p of all) {
-      if (p.is_open) continue;
       const d = dateOf(p);
       if (!d) continue;
       const key = d.slice(0, 7);
@@ -180,9 +200,9 @@
     return rates;
   }
 
-  const winRates = $derived($overviewPositions ? buildWinRates($overviewPositions.positions, $posGroupBy) : new Map());
+  const winRates = $derived($overviewPositions ? buildWinRates(counted, $posGroupBy) : new Map());
 
-  // "YYYY-MM" -> aggregate win/loss dollars among that month's closed
+  // "YYYY-MM" -> aggregate win/loss dollars among that month's counted
   // positions, under the same date/groupBy rules as buildWinRates above --
   // kept as sums+counts rather than a pre-divided ratio so the panel can
   // compute both the per-month and the overall (weighted, not averaged)
@@ -194,7 +214,6 @@
     const dateOf = groupBy === "exit" ? (p: Position) => p.exit_date : (p: Position) => p.open_date;
     const stats = new Map<string, { winSum: number; winCount: number; lossSum: number; lossCount: number }>();
     for (const p of all) {
-      if (p.is_open) continue;
       const d = dateOf(p);
       if (!d) continue;
       const key = d.slice(0, 7);
@@ -212,7 +231,7 @@
     return stats;
   }
 
-  const rrStats = $derived($overviewPositions ? buildRRStats($overviewPositions.positions, $posGroupBy) : new Map());
+  const rrStats = $derived($overviewPositions ? buildRRStats(counted, $posGroupBy) : new Map());
 
   // "YYYY-MM" -> the longest run of consecutive winning positions and the
   // longest run of consecutive losing positions within that month, walked
@@ -234,7 +253,6 @@
 
     const byMonth = new Map<string, Position[]>();
     for (const p of all) {
-      if (p.is_open) continue;
       const d = dateOf(p);
       if (!d) continue;
       const key = d.slice(0, 7);
@@ -277,7 +295,7 @@
     return result;
   }
 
-  const streaks = $derived($overviewPositions ? buildStreaks($overviewPositions.positions, $posGroupBy) : new Map());
+  const streaks = $derived($overviewPositions ? buildStreaks(counted, $posGroupBy) : new Map());
 
   // The Filters popover -- the Positions page's, with this page's own state
   // (overviewFilters) -- filters the Monthly P&L card only: the headline,
@@ -287,8 +305,9 @@
   const cardFilterValues = filterValues(overviewFilters);
   const dateOf = (p: Position) => ($posGroupBy === "exit" ? p.exit_date : p.open_date);
 
-  /** The positions the card buckets: closed, with the date it groups by. */
-  const cardPool = $derived(($overviewPositions?.positions ?? []).filter((p) => !p.is_open && dateOf(p)));
+  /** The positions the card buckets: the counted ones with the date it
+   *  groups by. */
+  const cardPool = $derived(counted.filter((p) => dateOf(p)));
   // The journal, for the Filters popover's tags section.
   void ensureJournal();
   $effect(() => loadPriceChanges(cardPool, $cardFilterValues.changeRules));
@@ -333,16 +352,16 @@
   });
 
   const monthCaption = $derived(
-    `Gross, before commission · closed positions only, bucketed by ${$posGroupBy} date`,
+    `Gross, before commission · ${what} only, bucketed by ${$posGroupBy} date`,
   );
   const cumCaption = $derived(
-    `Gross, before commission · one point per day a position ${$posGroupBy === "exit" ? "closed" : "opened"} · closed positions only, bucketed by ${$posGroupBy} date`,
+    `Gross, before commission · one point per day a position ${$posGroupBy === "exit" ? "closed" : "opened"} · ${what} only, bucketed by ${$posGroupBy} date`,
   );
 
   // A clicked month drills into the Positions page instead of Transactions --
   // these months are round-trips, not executions -- filtered to that month
   // under the same groupBy dimension its own bucket was built from, and to
-  // closed positions only, matching what's actually pictured here. As a
+  // the same All / Open only / Closed only, matching what's pictured here. As a
   // date range rather than Positions' old separate month filter, so there's
   // exactly one "which dates" mechanism to land on over there.
   function positionsMonthLink(key: string): string {
@@ -358,7 +377,7 @@
     const params = filterParams({ ...v, dateFrom, dateTo }).join("&");
     // Carry-in only goes along too, so Positions asks the API for the same set.
     const carryIn = $overviewCarryInOnly ? 1 : 0;
-    return `/positions?year=${y}&filter=closed&groupBy=${$posGroupBy}&carryIn=${carryIn}&${params}`;
+    return `/positions?year=${y}&filter=${$overviewFilter}&groupBy=${$posGroupBy}&carryIn=${carryIn}&${params}`;
   }
 
   async function handleRefresh() {
@@ -401,6 +420,7 @@
         onChange={(v) => posGroupBy.set(v as PosGroupBy)}
       />
       <PeriodPicker />
+      <SegToggle options={FILTERS} active={$overviewFilter} onChange={(v) => overviewFilter.set(v as PosFilter)} />
     {/snippet}
   </PageHeader>
 
@@ -415,7 +435,7 @@
     <div class="gap"></div>
     <SkeletonCard height={360} rows={4} />
   {:else if $overviewPositions}
-    <PositionHeadlineStat data={$overviewPositions} groupBy={$posGroupBy} {currency} />
+    <PositionHeadlineStat data={$overviewPositions} positions={counted} {what} groupBy={$posGroupBy} {currency} />
     <div class="gap"></div>
     <CumulativeChart {series} {currency} caption={cumCaption} />
     <div class="gap"></div>
@@ -462,9 +482,10 @@
     </div>
     <div class="gap"></div>
     <div class="side-grid">
-      <TopPositions positions={$overviewPositions.positions} {currency} mode="win" {topN} onTopNChange={(n) => (topN = n)} />
+      <TopPositions positions={counted} {what} {currency} mode="win" {topN} onTopNChange={(n) => (topN = n)} />
       <TopPositions
-        positions={$overviewPositions.positions}
+        positions={counted}
+        {what}
         {currency}
         mode="loss"
         {topN}

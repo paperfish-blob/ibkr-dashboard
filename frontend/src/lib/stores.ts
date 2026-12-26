@@ -449,6 +449,11 @@ export const statsFilters = positionFilterStores("ibkr.posStats");
  *  open position counts by what it has realized so far; one that has sold
  *  nothing yet has nothing to count. */
 export const statsFilter = persisted<PosFilter>("ibkr.posStats.filter", "closed");
+/** Positions Overview's All / Open only / Closed only -- its own, apart
+ *  from the Positions page's, and Closed only unless switched. An open
+ *  position counts by what it has realized so far; one that has sold
+ *  nothing yet has nothing to count. */
+export const overviewFilter = persisted<PosFilter>("ibkr.posOverview.filter", "closed");
 /** Positions Overview's Carry-in only -- its own, apart from the Positions
  *  page's (though Group by is shared), and off unless switched
  *  (lib/positionFilters carryInModeFor). */
