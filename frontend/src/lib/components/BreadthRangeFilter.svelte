@@ -112,7 +112,11 @@
 
 <div class="measure">
   <div class="head">
-    <span class="label">{label} <span class="count">· {any ? `Any · ${values.length}` : inverted ? `outside · ${count}` : count} position{(any ? values.length : count) === 1 ? "" : "s"}</span></span>
+    <span class="label">{label} <span class="count">· {any ? `Any · ${values.length}` : inverted ? `outside · ${count}` : count} position{(any ? values.length : count) === 1 ? "" : "s"}</span>{#if !any}<button
+          class="clear"
+          aria-label="Clear {label}"
+          onclick={() => emit([0, 100])}>Clear</button
+        >{/if}</span>
     <span class="ends">
       <button
         class="not"
@@ -182,6 +186,20 @@
     font-size: var(--text-xs);
     font-weight: var(--weight-bold);
     white-space: nowrap;
+  }
+  .clear {
+    margin-left: 8px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    cursor: pointer;
+  }
+  .clear:hover {
+    color: var(--dn);
   }
   .count {
     margin-left: 2px;

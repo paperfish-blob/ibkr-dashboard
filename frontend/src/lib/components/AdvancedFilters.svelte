@@ -83,8 +83,11 @@
    * page, Symbol stays its own SymbolFilter pill since that's the one
    * people reach for constantly. There's no separate month filter -- a month is just
    * a date range, so "which dates" has exactly one home: this popover's
-   * own date range section.
+   * own date range section. Each set filter's heading turns the accent
+   * colour and carries a Clear for that filter alone (ABV/50 and ABV/200
+   * each in their own box); Clear all in the footer clears them all.
    */
+  import { tick } from "svelte";
   import { ANY_BREADTH, ANY_PNL, isAnyBreadth, isAnyPnl, isChangeRuleOn } from "$lib/stores";
   import BreadthRangeFilter from "./BreadthRangeFilter.svelte";
   import PriceChangeFilter from "./PriceChangeFilter.svelte";
@@ -208,6 +211,17 @@
     return () => window.removeEventListener("resize", fit);
   });
 
+  // A filter change can move the Filters button: the page's totals beside
+  // it get wider or narrower ("+$5,615.12 of +$5,643.82"), and the badge
+  // comes and goes. Fit again once the page has redrawn, so the panel
+  // doesn't slide off the window's left edge.
+  $effect(() => {
+    if (!open) return;
+    void [dateFrom, dateTo, side, activeCategories, matchCount, activeCount, pnl?.value, journal?.value,
+      breadth?.abv50, breadth?.abv200, breadth?.not50, breadth?.not200, priceChange?.rules];
+    tick().then(fit);
+  });
+
   $effect(() => {
     if (!open) return;
     function onDocClick(e: MouseEvent) {
@@ -230,12 +244,28 @@
   });
 </script>
 
+<!-- A section's heading: it turns the accent colour while that filter is
+     set, and then carries a Clear for just that filter. Breadth passes no
+     clear, since ABV/50 and ABV/200 each have their own. -->
+{#snippet secHead(label: string, hint: string | null, set: boolean, clear?: () => void)}
+  <div class="sec-head">
+    <div class="sec-label" class:set>
+      {label}{#if hint}<span class="sec-hint">{hint}</span>{/if}
+    </div>
+    {#if set && clear}
+      <button class="sec-clear" onclick={clear} aria-label="Clear {label}">Clear</button>
+    {/if}
+  </div>
+{/snippet}
+
 <!-- Under breadth (the shorter column) when it's shown, else under the
      basics. -->
 {#snippet journalSection()}
   {#if journal}
     <div class="sec">
-      <div class="sec-label">Journal tags <span class="sec-hint">from each position's Journal card</span></div>
+      {@render secHead("Journal tags", "from each position's Journal card", journal.value.length > 0, () =>
+        journal.onChange([]),
+      )}
       <JournalTagFilter
         groups={journal.groups}
         value={journal.value}
@@ -259,7 +289,7 @@
       <div class="cols">
       <div class="col basics">
       <div class="sec">
-        <div class="sec-label">Date range</div>
+        {@render secHead("Date range", null, !!(dateFrom || dateTo), () => onDateChange(null, null))}
         <div class="date-row">
           <input
             type="date"
@@ -289,7 +319,7 @@
       </div>
 
       <div class="sec">
-        <div class="sec-label">Side</div>
+        {@render secHead("Side", null, side !== "all", () => onSideChange("all"))}
         <div class="chip-row">
           <button class="chip" class:active={side === "all"} onclick={() => onSideChange("all")}>All</button>
           <button class="chip" class:active={side === "long"} onclick={() => onSideChange("long")}>Long</button>
@@ -299,7 +329,7 @@
 
       {#if categoryList.length > 1}
         <div class="sec">
-          <div class="sec-label">Asset category</div>
+          {@render secHead("Asset category", null, activeCategories.length > 0, () => onCategoriesChange([]))}
           <div class="chip-row">
             <button class="chip" class:active={activeCategories.length === 0} onclick={() => onCategoriesChange([])}>
               All
@@ -315,7 +345,7 @@
 
       {#if pnl}
         <div class="sec">
-          <div class="sec-label">Realized P&amp;L</div>
+          {@render secHead("Realized P&L", null, !isAnyPnl(pnl.value), () => pnl.onChange(ANY_PNL))}
           <RealizedPnlFilter value={pnl.value} values={pnl.values} onChange={pnl.onChange} />
         </div>
       {/if}
@@ -327,9 +357,11 @@
       {#if breadth}
         <div class="col">
         <div class="sec">
-          <div class="sec-label">
-            Breadth at entry <span class="sec-hint">close before the buy</span>
-          </div>
+          {@render secHead(
+            "Breadth at entry",
+            "close before the buy",
+            !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)),
+          )}
           <div class="measures">
             <BreadthRangeFilter
               label="ABV/50"
@@ -356,9 +388,12 @@
       {#if priceChange}
         <div class="col">
         <div class="sec">
-          <div class="sec-label">
-            Price change before entry <span class="sec-hint">up to the close before the buy</span>
-          </div>
+          {@render secHead(
+            "Price change before entry",
+            "up to the close before the buy",
+            priceChange.rules.some(isChangeRuleOn),
+            () => priceChange.onChange([]),
+          )}
           {#if priceChange.error}<div class="sec-error">{priceChange.error}</div>{/if}
           <PriceChangeFilter
             rules={priceChange.rules}
@@ -522,13 +557,36 @@
     font-size: var(--text-2xs);
     color: var(--dn);
   }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+  }
   .sec-label {
     font-size: var(--text-2xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--dim-45);
-    margin-bottom: 7px;
+  }
+  .sec-label.set {
+    color: var(--accent);
+  }
+  .sec-clear {
+    flex: none;
+    font-family: inherit;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    color: var(--accent);
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+  }
+  .sec-clear:hover {
+    color: var(--dn);
   }
 
   .date-row {
