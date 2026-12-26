@@ -307,6 +307,7 @@
               <ZonePill zone={zoneOf(MARKET_PHASES, c.key)} />
             {/if}
             <b class="c-pnl {toneOf(c.pnl)}">{whole(c.pnl)}</b>
+            <span class="c-sub">Won <em class="pos">{whole(c.winSum)}</em> · Lost <em class="neg">{whole(-c.lossSum)}</em></span>
             <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> win rate</span>
             <span class="c-sub" title="Average win $ ÷ average loss $"><em>{fmtRR(c)}</em> avg R:R</span>
             <span class="c-bar"><i style:width="{rate(c)}%"></i></span>
@@ -364,6 +365,27 @@
             <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n}>{m.n || "—"}</span>
           {/each}
 
+          <span class="row-k line" title="Dollars made by the month's winners">Won</span>
+          {#each perMonth as m (m.month)}
+            <span class="cell line money" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n} class:pos={m.wins > 0}
+              >{m.n ? whole(m.winSum) : "—"}</span
+            >
+          {/each}
+
+          <span class="row-k line" title="Dollars lost by the month's losers">Lost</span>
+          {#each perMonth as m (m.month)}
+            <span class="cell line money" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n} class:neg={m.losses > 0}
+              >{m.n ? whole(-m.lossSum) : "—"}</span
+            >
+          {/each}
+
+          <span class="row-k line" title="Positions with P&amp;L above $0 · below $0">Wins · losses</span>
+          {#each perMonth as m (m.month)}
+            <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n}>
+              {#if m.n}<span class="pos">{m.wins}</span> · <span class="neg">{m.losses}</span>{:else}—{/if}
+            </span>
+          {/each}
+
           <span class="row-k line">Win rate</span>
           {#each perMonth as m (m.month)}
             <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n}>
@@ -392,7 +414,14 @@
       <div class="t-head">{fmtMonthLong(tipMonth.month)} · {phaseName}</div>
       <div class="t-sub">Phase {viewWords[view]}</div>
       <div class="t-row"><span>Positions</span><b>{tipMonth.n}</b></div>
-      <div class="t-row"><span>Won · lost</span><b>{tipMonth.wins} · {tipMonth.n - tipMonth.wins}</b></div>
+      <div class="t-row">
+        <span>Won · {tipMonth.wins} position{tipMonth.wins === 1 ? "" : "s"}</span><b class="pos">{fmtMoney(tipMonth.winSum, currency)}</b>
+      </div>
+      <div class="t-row">
+        <span>Lost · {tipMonth.losses} position{tipMonth.losses === 1 ? "" : "s"}</span><b class="neg"
+          >{fmtMoney(-tipMonth.lossSum, currency)}</b
+        >
+      </div>
       <div class="t-row"><span>Win rate</span><b>{rate(tipMonth).toFixed(0)}%</b></div>
       <div class="t-row"><span>Avg R:R</span><b>{fmtRR(tipMonth)}</b></div>
       <div class="t-row">
@@ -561,6 +590,12 @@
     font-weight: var(--weight-semibold);
     color: var(--text);
   }
+  .c-sub em.pos {
+    color: var(--up);
+  }
+  .c-sub em.neg {
+    color: var(--dn);
+  }
   .c-bar {
     width: 100%;
     height: 4px;
@@ -694,6 +729,9 @@
     text-align: center;
     font-size: var(--text-xs);
     color: var(--text);
+  }
+  .cell.money {
+    font-weight: var(--weight-semibold);
   }
   .cell.nil {
     color: var(--dim-35);
