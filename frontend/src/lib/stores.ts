@@ -95,30 +95,46 @@ export async function refreshPositions(): Promise<void> {
   }
 }
 
-/** The Positions page's own response: the API filters its carry-ins
- *  (carry_in), by the page's Carry-in only and Group by. */
-export const positionsPage = writable<PositionsResponse | null>(null);
-export const positionsPageLoading = writable(true);
-export const positionsPageError = writable<string | null>(null);
-
-// Each call is numbered: an answer older than the latest call is dropped,
-// so a quick toggle -- or the poll overlapping a switch -- can't land the
-// set the page no longer asks for.
-let positionsPageCall = 0;
-export async function refreshPositionsPage(carryIn: CarryInMode): Promise<void> {
-  const call = ++positionsPageCall;
-  try {
-    const res = await api.positions(get(period), carryIn);
-    if (call !== positionsPageCall) return;
-    positionsPage.set(res);
-    positionsPageError.set(null);
-  } catch (e) {
-    if (call !== positionsPageCall) return;
-    positionsPageError.set(e instanceof Error ? e.message : "Failed to load positions");
-  } finally {
-    if (call === positionsPageCall) positionsPageLoading.set(false);
+/** A page's own positions response, whose carry-ins the API filters
+ *  (carry_in, lib/positionFilters carryInModeFor). Each call is numbered:
+ *  an answer older than the latest call is dropped, so a quick toggle --
+ *  or the poll overlapping a switch -- can't land the set the page no
+ *  longer asks for. */
+function positionsFeed() {
+  const data = writable<PositionsResponse | null>(null);
+  const loading = writable(true);
+  const error = writable<string | null>(null);
+  let latest = 0;
+  async function refresh(carryIn: CarryInMode): Promise<void> {
+    const call = ++latest;
+    try {
+      const res = await api.positions(get(period), carryIn);
+      if (call !== latest) return;
+      data.set(res);
+      error.set(null);
+    } catch (e) {
+      if (call !== latest) return;
+      error.set(e instanceof Error ? e.message : "Failed to load positions");
+    } finally {
+      if (call === latest) loading.set(false);
+    }
   }
+  return { data, loading, error, refresh };
 }
+
+/** The Positions page's own response. */
+const positionsPageFeed = positionsFeed();
+export const positionsPage = positionsPageFeed.data;
+export const positionsPageLoading = positionsPageFeed.loading;
+export const positionsPageError = positionsPageFeed.error;
+export const refreshPositionsPage = positionsPageFeed.refresh;
+
+/** Positions Stats' own response. */
+const statsPositionsFeed = positionsFeed();
+export const statsPositions = statsPositionsFeed.data;
+export const statsPositionsLoading = statsPositionsFeed.loading;
+export const statsPositionsError = statsPositionsFeed.error;
+export const refreshStatsPositions = statsPositionsFeed.refresh;
 
 // ── Preferences ───────────────────────────────────────────────────────────────
 
@@ -426,6 +442,9 @@ export const statsFilters = positionFilterStores("ibkr.posStats");
  *  open position counts by what it has realized so far; one that has sold
  *  nothing yet has nothing to count. */
 export const statsFilter = persisted<PosFilter>("ibkr.posStats.filter", "closed");
+/** Positions Stats' Carry-in only -- its own, apart from the Positions
+ *  page's, and off unless switched (lib/positionFilters carryInModeFor). */
+export const statsCarryInOnly = persisted<boolean>("ibkr.posStats.carryInOnly", false);
 /** The Positions Stats page's symbol pills (empty: every symbol). */
 export const statsSymbols = persisted<string[]>("ibkr.posStats.symbols", []);
 /** What the Positions Stats histogram measures each position in: R (its

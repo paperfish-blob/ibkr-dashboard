@@ -16,6 +16,10 @@
    * picks the day that counts: the one each position's phase is read on,
    * its month on the phase chart, the Filters popover's date range and the
    * table's day bands.
+   * Carry-ins come from the API (statsPositions), by Carry-in only
+   * (statsCarryInOnly) and Group by: only them while it's on, none under
+   * Entry date, all of them under Exit date (lib/positionFilters
+   * carryInModeFor).
    * Clicking a bar in either lists its positions in the shared Positions
    * table; picking one lets go of the other.
    */
@@ -32,6 +36,7 @@
   import FilterChips from "$lib/components/FilterChips.svelte";
   import SegToggle from "$lib/components/SegToggle.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
+  import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
   import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
@@ -42,11 +47,12 @@
   import { priceChanges } from "$lib/priceChange";
   import { averageLoss, positionReturn } from "$lib/positionReturn";
   import {
-    positions,
-    positionsLoading,
-    positionsError,
-    refreshPositions,
+    statsPositions,
+    statsPositionsLoading,
+    statsPositionsError,
+    refreshStatsPositions,
     period,
+    statsCarryInOnly,
     statsFilter,
     statsFilters,
     statsSymbols,
@@ -59,6 +65,7 @@
   } from "$lib/stores";
   import {
     applyPositionFilters,
+    carryInModeFor,
     categoryCounts,
     clearFilters,
     clipToPeriod,
@@ -90,6 +97,7 @@
     if (url.searchParams.get("reset") !== "1") return;
     clearFilters(statsFilters);
     statsFilter.set("closed");
+    statsCarryInOnly.set(false);
     statsSymbols.set([]);
     selectedBin = null;
     phasePick = null;
@@ -105,7 +113,15 @@
   const values = filterValues(statsFilters);
   $effect(() => keepDatesInPeriod(statsFilters, $values, $period));
 
-  const currency = $derived($positions?.positions[0]?.currency ?? "USD");
+  // Which carry-ins to ask the API for; a year change, a switch of either,
+  // the poll and Refresh each ask again.
+  const carryInMode = $derived(carryInModeFor($statsCarryInOnly, $statsGroupBy));
+  $effect(() => {
+    void $period;
+    void refreshStatsPositions(carryInMode);
+  });
+
+  const currency = $derived($statsPositions?.positions[0]?.currency ?? "USD");
 
   // The positions the status switch keeps, less cash (currency conversion)
   // and anything with nothing realized yet -- an open position counts by
@@ -113,7 +129,7 @@
   // it cost being unknown, and so is an open one, not finished
   // (lib/positionReturn). R needs only the P&L, so there both count.
   const counted = $derived(
-    ($positions?.positions ?? []).filter(
+    ($statsPositions?.positions ?? []).filter(
       (p) =>
         p.realized_pnl !== null &&
         p.asset_category !== "CASH" &&
@@ -206,15 +222,15 @@
   async function handleRefresh() {
     refreshing = true;
     try {
-      await refreshPositions();
+      await refreshStatsPositions(carryInMode);
     } finally {
       refreshing = false;
     }
   }
 
   onMount(() => {
-    refreshPositions();
-    const id = setInterval(() => refreshPositions(), POLL_MS);
+    // The first request is the $effect above's.
+    const id = setInterval(() => refreshStatsPositions(carryInMode), POLL_MS);
     return () => clearInterval(id);
   });
 </script>
@@ -229,11 +245,11 @@
     {/snippet}
   </PageHeader>
 
-  <AlertBar messages={[$positionsError, $positions?.flex_error]} />
+  <AlertBar messages={[$statsPositionsError, $statsPositions?.flex_error]} />
 
-  {#if $positionsLoading && !$positions}
+  {#if $statsPositionsLoading && !$statsPositions}
     <SkeletonCard height={420} rows={6} />
-  {:else if $positions}
+  {:else if $statsPositions}
     <div class="toolbar">
       <SymbolFilter counts={symbolCounts} active={$statsSymbols} onChange={(next) => statsSymbols.set(next)} />
       <div class="toolbar-right">
@@ -245,6 +261,12 @@
           })}
           categories={categoryCounts(poolPositions)}
           matchCount={shown.length}
+        />
+        <CarryInToggle
+          active={$statsCarryInOnly}
+          count={$statsPositions.carry_in_count}
+          groupBy={$statsGroupBy}
+          onToggle={() => statsCarryInOnly.update((v) => !v)}
         />
         <span class="group-label">Group by</span>
         <SegToggle options={GROUP_BY} active={$statsGroupBy} onChange={setGroupBy} />
@@ -296,7 +318,7 @@
           <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
         </span>
       </div>
-      <PositionsBrowser positions={selected} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
+      <PositionsBrowser positions={selected} all={$statsPositions.positions} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
     {:else if selectedBin !== null}
       <div class="picked">
         <span class="chip" class:dn={binIsLoss(selectedBin, $statsUnit)}>
@@ -308,7 +330,7 @@
           <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
         </span>
       </div>
-      <PositionsBrowser positions={selected} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
+      <PositionsBrowser positions={selected} all={$statsPositions.positions} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
     {:else}
       <div class="pick-hint">
         Click a bar in either chart to list its positions here, in the same table as the Positions page: day rows, search, and the side

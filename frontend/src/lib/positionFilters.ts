@@ -38,6 +38,7 @@ import {
   type ChangeRule,
   type PnlFilter,
   type PositionFilterStores,
+  type PosGroupBy,
   type PosSide,
 } from "$lib/stores";
 
@@ -244,10 +245,27 @@ export interface FilterOutcome {
 
 export type { CarryInMode };
 
+/**
+ * Which carry-ins a page asks the API for (carry_in), by its Carry-in only
+ * and Group by -- the Positions page's and Positions Stats':
+ *
+ * | Carry-in only | Group by   | carry_in |
+ * |---------------|------------|----------|
+ * | on            | either     | only     |
+ * | off           | Entry date | exclude  |
+ * | off           | Exit date  | include  |
+ *
+ * Under Entry date a carry-in has no entry day to group under, so it's left
+ * out, as Positions Overview's Monthly P&L leaves it out.
+ */
+export function carryInModeFor(carryInOnly: boolean, groupBy: PosGroupBy): CarryInMode {
+  return carryInOnly ? "only" : groupBy === "entry" ? "exclude" : "include";
+}
+
 /** Whether `mode` (the API's carry_in, lib/api CarryInMode) keeps the
  *  position: for a page that reads the shared carry_in=include response
- *  and hides carry-ins itself, like Open Positions. The Positions page asks
- *  the API instead (refreshPositionsPage). */
+ *  and hides carry-ins itself, like Open Positions. Positions and Positions
+ *  Stats ask the API instead (carryInModeFor). */
 export function carryInMatches(p: Position, mode: CarryInMode): boolean {
   return mode === "include" || p.is_carry_in === (mode === "only");
 }

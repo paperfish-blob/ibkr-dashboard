@@ -339,6 +339,8 @@ unknown. The Positions table marks it **Carry-in**.
   phase cards leave them out, so the three add up to the same total; under
   Exit date it asks for `include`. Switching either, changing the year, the
   poll and Refresh each ask again. The button's count is `carry_in_count`.
+- Positions Stats asks the same way, with its own **Carry-in only** (off
+  unless switched) and its own Group by.
 - The other positions pages share one `include` answer and hide carry-ins
   themselves where they need to (`carryInMatches` in
   `frontend/src/lib/positionFilters.ts`). Open Positions leaves them out and
@@ -365,7 +367,9 @@ card picks the unit, and the page remembers it:
   entry's quantity × price), one bar per percent from −10% to +10%. A
   carry-in, opened before the loaded statements, has no known cost, and an
   open position isn't finished, so both are left out here and the card says
-  how many. R needs only the P&L, so in R they count.
+  how many. R needs only the P&L, so in R they count -- under Exit date or
+  Carry-in only. Under Entry date carry-ins are left out of every chart on
+  this page, R included (see [Carry-ins](#carry-ins)).
 
 Either way it's before commission, like the P&L itself, and cash
 conversions aren't counted.

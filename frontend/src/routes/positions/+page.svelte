@@ -11,6 +11,7 @@
   import IndexBenchmark from "$lib/components/IndexBenchmark.svelte";
   import StreakFlow, { type StreakRun } from "$lib/components/StreakFlow.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
+  import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import SkeletonCard from "$lib/components/SkeletonCard.svelte";
   import AlertBar from "$lib/components/AlertBar.svelte";
   import PeriodPicker from "$lib/components/PeriodPicker.svelte";
@@ -38,6 +39,7 @@
   import {
     applyFilterParams,
     applyPositionFilters,
+    carryInModeFor,
     categoryCounts as countCategories,
     clearFilters,
     clipToPeriod,
@@ -46,7 +48,6 @@
     filterValues,
     keepDatesInPeriod,
     loadPriceChanges,
-    type CarryInMode,
   } from "$lib/positionFilters";
 
   const POLL_MS = 30_000;
@@ -243,7 +244,7 @@
    *  P&L and Positions Stats' phase cards leave them out too -- and all of
    *  them under Exit date. A year change, a switch of either, the poll and
    *  Refresh each ask again (refreshPositionsPage). */
-  const carryInMode = $derived<CarryInMode>($posCarryInOnly ? "only" : $posGroupBy === "entry" ? "exclude" : "include");
+  const carryInMode = $derived(carryInModeFor($posCarryInOnly, $posGroupBy));
 
   $effect(() => {
     void $period;
@@ -393,20 +394,12 @@
           categories={categoryCounts}
           matchCount={filtered.length}
         />
-        {#if carryInCount > 0}
-          <button
-            class="carry-toggle"
-            class:active={$posCarryInOnly}
-            onclick={() => posCarryInOnly.update((v) => !v)}
-            title={$posGroupBy === "entry"
-              ? "Positions whose opening trade is outside the fetched date range -- left out under Entry date unless this is on"
-              : "Positions whose opening trade is outside the fetched date range"}
-          >
-            <span class="box"></span>
-            Carry-in only
-            <span class="count">{carryInCount}</span>
-          </button>
-        {/if}
+        <CarryInToggle
+          active={$posCarryInOnly}
+          count={carryInCount}
+          groupBy={$posGroupBy}
+          onToggle={() => posCarryInOnly.update((v) => !v)}
+        />
         <span class="group-label">Group by</span>
         <SegToggle
           options={GROUP_BY}
@@ -497,57 +490,6 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--dim-45);
-  }
-  .carry-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 11px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--dim-70);
-    font-family: var(--font-sans);
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    letter-spacing: 0.01em;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .carry-toggle .box {
-    width: 13px;
-    height: 13px;
-    border: 1.5px solid var(--border-12);
-    border-radius: 3px;
-    flex: none;
-  }
-  .carry-toggle .count {
-    color: var(--dim-45);
-    font-variant-numeric: tabular-nums;
-  }
-  .carry-toggle.active {
-    background: var(--ink);
-    color: var(--on-ink);
-    border-color: var(--ink);
-  }
-  .carry-toggle.active .box {
-    background: var(--on-ink);
-    border-color: var(--on-ink);
-    position: relative;
-  }
-  .carry-toggle.active .box::after {
-    content: "";
-    position: absolute;
-    left: 2.5px;
-    top: 1.5px;
-    width: 6px;
-    height: 3px;
-    border-left: 1.5px solid var(--ink);
-    border-bottom: 1.5px solid var(--ink);
-    transform: rotate(-45deg);
-  }
-  .carry-toggle.active .count {
-    color: rgba(255, 255, 255, 0.6);
   }
   .panel-empty {
     padding: 40px 18px;
