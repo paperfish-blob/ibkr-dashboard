@@ -405,9 +405,11 @@ also sets the date the Filters range checks and the days the table below
 groups by.
 
 - A card per phase, plus **All phases**, shows
-  its Realized P&L, positions and win rate (positions with P&L above $0, out
-  of all). Click a card to chart that phase month by month: a P&L bar per
-  month, with its positions and win rate under it. Every phase is drawn on
+  its Realized P&L, positions, win rate (positions with P&L above $0, out
+  of all) and **Avg R:R** (the average win $ ÷ the average loss $, as on
+  the Monthly card; "—" without a win and a loss). Click a card to chart
+  that phase month by month: a P&L bar per month, with its positions, win
+  rate and Avg R:R under it. Every phase is drawn on
   the same dollar scale, so picking a card shows its months against the
   others.
 - The **QQQ phase** switch picks which phase: **On the day** (the default),
@@ -416,7 +418,7 @@ groups by.
   day, with hindsight. The page remembers it. Phases are redrawn as the
   market moves (a sideways stretch is only known after 30 days), so the two
   often differ; the ⓘ says how many of the positions shown change phase.
-- Hover a month for its positions, won · lost, win rate, P&L and P&L per
+- Hover a month for its positions, won · lost, win rate, Avg R:R, P&L and P&L per
   position. Click it to list those positions below, in the same table a
   histogram bar fills; picking one lets go of the other.
 - Months with nothing bought (or sold) show "none"; a run of 3 or more such months folds

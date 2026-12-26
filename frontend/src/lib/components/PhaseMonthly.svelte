@@ -174,15 +174,32 @@
     n: number;
     wins: number;
     pnl: number;
+    /** Dollars won by the winners, and lost by the losers (positive). */
+    winSum: number;
+    losses: number;
+    lossSum: number;
   }
-  const tally = (list: Row[]): Tally => ({
-    n: list.length,
-    wins: list.filter((r) => r.pnl > 0).length,
-    pnl: list.reduce((a, r) => a + r.pnl, 0),
-  });
+  function tally(list: Row[]): Tally {
+    const t: Tally = { n: list.length, wins: 0, pnl: 0, winSum: 0, losses: 0, lossSum: 0 };
+    for (const r of list) {
+      t.pnl += r.pnl;
+      if (r.pnl > 0) {
+        t.wins++;
+        t.winSum += r.pnl;
+      } else if (r.pnl < 0) {
+        t.losses++;
+        t.lossSum -= r.pnl;
+      }
+    }
+    return t;
+  }
   const ofPhase = (key: string | null) => (key === null ? rows : rows.filter((r) => r.key === key));
   const cards = $derived([null, ...phases.map((z) => z.key)].map((key) => ({ key, ...tally(ofPhase(key)) })));
   const rate = (t: Tally) => (t.n ? (t.wins / t.n) * 100 : 0);
+  /** Avg R:R: the average win $ ÷ the average loss $, as on Positions
+   *  Overview's Monthly card; null without a win and a loss to divide. */
+  const avgRR = (t: Tally) => (t.wins && t.losses ? t.winSum / t.wins / (t.lossSum / t.losses) : null);
+  const fmtRR = (t: Tally) => avgRR(t)?.toFixed(1) ?? "—";
 
   // The picked card; one that's gone after a filter or a switch falls back
   // to All phases.
@@ -291,6 +308,7 @@
             {/if}
             <b class="c-pnl {toneOf(c.pnl)}">{whole(c.pnl)}</b>
             <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> win rate</span>
+            <span class="c-sub" title="Average win $ ÷ average loss $"><em>{fmtRR(c)}</em> avg R:R</span>
             <span class="c-bar"><i style:width="{rate(c)}%"></i></span>
           </button>
         {/each}
@@ -352,6 +370,11 @@
               {#if m.n}<span class="rate" style:--a="{6 + rate(m) * 0.5}%">{rate(m).toFixed(0)}%</span>{:else}—{/if}
             </span>
           {/each}
+
+          <span class="row-k line" title="Average win $ ÷ average loss $">Avg R:R</span>
+          {#each perMonth as m (m.month)}
+            <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={avgRR(m) === null}>{fmtRR(m)}</span>
+          {/each}
         </div>
       </div>
       {#if leftOut > 0}
@@ -371,6 +394,7 @@
       <div class="t-row"><span>Positions</span><b>{tipMonth.n}</b></div>
       <div class="t-row"><span>Won · lost</span><b>{tipMonth.wins} · {tipMonth.n - tipMonth.wins}</b></div>
       <div class="t-row"><span>Win rate</span><b>{rate(tipMonth).toFixed(0)}%</b></div>
+      <div class="t-row"><span>Avg R:R</span><b>{fmtRR(tipMonth)}</b></div>
       <div class="t-row">
         <span>Realized P&amp;L</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl, currency)}</b>
       </div>
