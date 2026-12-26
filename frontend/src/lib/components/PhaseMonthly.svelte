@@ -1,17 +1,22 @@
 <script lang="ts" module>
   import type { Position as ModPosition } from "$lib/api";
-  import { phaseKeyOf, type QqqAtEntry } from "$lib/qqqAtEntry";
-  import type { PhaseView } from "$lib/stores";
-
-  /** The No phase card's key: a position with no QQQ phase on its entry
-   *  day -- a carry-in (no entry day), or a day before MA 200 exists. */
-  export const NO_PHASE = "none";
+  import type { QqqAtEntry } from "$lib/qqqAtEntry";
+  import type { StatsPhaseView } from "$lib/stores";
 
   /** A month of one phase picked in the chart: `phase` null for all
-   *  phases, NO_PHASE for none; `month` as "2026-06". */
+   *  phases; `month` as "2026-06". */
   export interface PhasePick {
     phase: string | null;
     month: string;
+  }
+
+  /** The QQQ market phase a position was opened in, as `view` sees it: the
+   *  phase's key, null on a day before MA 200 exists, undefined when the
+   *  entry day isn't known (a carry-in) or QQQ has no close for it. */
+  export function phaseKeyOf(p: ModPosition, view: StatsPhaseView, q: QqqAtEntry): string | null | undefined {
+    if (!p.open_date) return undefined;
+    const on = view === "then" ? q.phaseThen(p.open_date) : q.phaseDrawn(p.open_date);
+    return on === undefined ? undefined : (on.zone?.key ?? null);
   }
 
   /** The month a position counts in: the month it was sold, as on Monthly
@@ -19,11 +24,10 @@
   export const monthOf = (p: ModPosition): string | undefined => p.exit_date?.slice(0, 7);
 
   /** Whether a position is in a pick. */
-  export function inPick(p: ModPosition, pick: PhasePick, view: PhaseView, q: QqqAtEntry): boolean {
+  export function inPick(p: ModPosition, pick: PhasePick, view: StatsPhaseView, q: QqqAtEntry): boolean {
     if (monthOf(p) !== pick.month) return false;
-    if (pick.phase === null) return true;
-    const key = phaseKeyOf(p, view, q) ?? NO_PHASE;
-    return key === pick.phase;
+    const key = phaseKeyOf(p, view, q);
+    return key !== undefined && key !== null && (pick.phase === null || key === pick.phase);
   }
 
   /** "June 2026". */
@@ -43,8 +47,7 @@
    * The phase is QQQ's on the day each position was opened (lib/qqqAtEntry),
    * either as it looked then or as today's chart draws that day (`view`);
    * the month is the one it was sold in. Positions with no phase -- a
-   * carry-in, or a day before QQQ's MA 200 -- get a No phase card, so All
-   * phases adds up to every closed position, as on Positions Overview.
+   * carry-in, or a day before QQQ's MA 200 -- are left out and counted.
    * Clicking a month picks it (onSelect); clicking it again lets go.
    */
   import SegToggle from "./SegToggle.svelte";
@@ -56,8 +59,8 @@
   interface Props {
     /** The closed positions to count, after the page's filters. */
     positions: ModPosition[];
-    view: PhaseView;
-    onView?: (view: PhaseView) => void;
+    view: StatsPhaseView;
+    onView?: (view: StatsPhaseView) => void;
     currency?: string;
     selected?: PhasePick | null;
     onSelect?: (pick: PhasePick | null) => void;
@@ -68,9 +71,7 @@
     { value: "then", label: "On the day" },
     { value: "drawn", label: "As drawn today" },
   ];
-  const NO_PHASE_WHY =
-    "No entry day to read QQQ's phase on: bought before the loaded statements (a carry-in), or before QQQ has 200 days of prices.";
-  const VIEW_WORDS: Record<PhaseView, string> = { then: "on the day you bought", drawn: "as drawn today" };
+  const VIEW_WORDS: Record<StatsPhaseView, string> = { then: "on the day you bought", drawn: "as drawn today" };
 
   interface Row {
     p: ModPosition;
@@ -83,11 +84,13 @@
     if (!q.ok) return [];
     const out: Row[] = [];
     for (const p of positions) {
+      const key = phaseKeyOf(p, view, q);
       const month = monthOf(p);
-      if (month) out.push({ p, key: phaseKeyOf(p, view, q) ?? NO_PHASE, month, pnl: num(p.realized_pnl) });
+      if (key && month) out.push({ p, key, month, pnl: num(p.realized_pnl) });
     }
     return out;
   });
+  const leftOut = $derived($qqqAtEntry.ok ? positions.length - rows.length : 0);
   /** How many change phase between the two views, for the "i". */
   const changed = $derived.by(() => {
     const q = $qqqAtEntry;
@@ -144,13 +147,7 @@
   });
 
   // The phases the positions were opened in, in the background's order.
-  // No phase comes last, when there's any, so All phases adds up to every
-  // closed position -- the same total as Positions Overview.
-  const phases = $derived.by(() => {
-    const keys: string[] = MARKET_PHASES.zones.filter((z) => rows.some((r) => r.key === z.key)).map((z) => z.key);
-    if (rows.some((r) => r.key === NO_PHASE)) keys.push(NO_PHASE);
-    return keys;
-  });
+  const phases = $derived(MARKET_PHASES.zones.filter((z) => rows.some((r) => r.key === z.key)));
 
   interface Tally {
     n: number;
@@ -163,19 +160,19 @@
     pnl: list.reduce((a, r) => a + r.pnl, 0),
   });
   const ofPhase = (key: string | null) => (key === null ? rows : rows.filter((r) => r.key === key));
-  const cards = $derived([null, ...phases].map((key) => ({ key, ...tally(ofPhase(key)) })));
+  const cards = $derived([null, ...phases.map((z) => z.key)].map((key) => ({ key, ...tally(ofPhase(key)) })));
   const rate = (t: Tally) => (t.n ? (t.wins / t.n) * 100 : 0);
 
   // The picked card; one that's gone after a filter or a switch falls back
   // to All phases.
   let picked = $state<string | null>(null);
-  const phase = $derived(picked !== null && phases.includes(picked) ? picked : null);
+  const phase = $derived(picked !== null && phases.some((z) => z.key === picked) ? picked : null);
   function pickCard(key: string | null) {
     picked = key;
     if (selected) onSelect?.(null);
   }
   const zone = $derived(zoneOf(MARKET_PHASES, phase ?? undefined));
-  const phaseName = $derived(phase === NO_PHASE ? MARKET_PHASES.noZone.label : (zone?.label ?? "All phases"));
+  const phaseName = $derived(zone?.label ?? "All phases");
 
   const perMonth = $derived.by(() => {
     const list = ofPhase(phase);
@@ -190,7 +187,7 @@
   const extent = $derived.by(() => {
     let up = 0;
     let dn = 0;
-    for (const key of [null, ...phases]) {
+    for (const key of [null, ...phases.map((z) => z.key)]) {
       const list = ofPhase(key);
       for (const month of months.list) {
         const v = tally(list.filter((r) => r.month === month)).pnl;
@@ -238,7 +235,7 @@
     </div>
     <div class="hd-right">
       <div class="switch">
-        <SegToggle label="QQQ phase" options={VIEWS} active={view} onChange={(v) => onView?.(v as PhaseView)} />
+        <SegToggle label="QQQ phase" options={VIEWS} active={view} onChange={(v) => onView?.(v as StatsPhaseView)} />
         <span class="info" tabindex="0" role="button" aria-label="About the two views">
           ⓘ
           <span class="info-box" role="tooltip">
@@ -261,25 +258,17 @@
     {#if !$qqqAtEntry.ok}
       <div class="empty">Loading QQQ's daily prices…</div>
     {:else if !rows.length}
-      <div class="empty">No closed positions match these filters.</div>
+      <div class="empty">No closed positions with a QQQ phase match these filters.</div>
     {:else}
       <div class="cards">
         {#each cards as c (c.key ?? "all")}
-          <button
-            class="card"
-            class:sel={c.key === phase}
-            aria-pressed={c.key === phase}
-            title={c.key === NO_PHASE ? NO_PHASE_WHY : undefined}
-            onclick={() => pickCard(c.key)}
-          >
+          <button class="card" class:sel={c.key === phase} aria-pressed={c.key === phase} onclick={() => pickCard(c.key)}>
             {#if c.key === null}
               <span class="all-pill">All phases</span>
-            {:else if c.key === NO_PHASE}
-              <ZonePill zone={null} none={MARKET_PHASES.noZone.label} />
             {:else}
               <ZonePill zone={zoneOf(MARKET_PHASES, c.key)} />
             {/if}
-            <b class="c-pnl {toneOf(c.pnl)}">{fmtMoney(c.pnl, currency)}</b>
+            <b class="c-pnl {toneOf(c.pnl)}">{whole(c.pnl)}</b>
             <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> won</span>
             <span class="c-bar"><i style:width="{rate(c)}%"></i></span>
           </button>
@@ -344,6 +333,13 @@
           {/each}
         </div>
       </div>
+      {#if leftOut > 0}
+        <div class="note">
+          {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: no QQQ phase on the day
+          {leftOut === 1 ? "it was" : "they were"} opened (opened before the loaded statements, or before QQQ has 200 days
+          of prices).
+        </div>
+      {/if}
     {/if}
   </div>
 
@@ -664,6 +660,11 @@
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--accent) var(--a), transparent);
     font-weight: var(--weight-semibold);
+  }
+  .note {
+    margin-top: 12px;
+    font-size: var(--text-2xs);
+    color: var(--dim-45);
   }
   .pos {
     color: var(--up);

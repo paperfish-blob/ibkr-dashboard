@@ -26,7 +26,7 @@
   import FilterChips from "$lib/components/FilterChips.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
-  import PhaseMonthly, { NO_PHASE, fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { fmtMoney, num, toneOf } from "$lib/format";
@@ -85,10 +85,9 @@
 
   const currency = $derived($positions?.positions[0]?.currency ?? "USD");
 
-  // Closed positions, less cash (currency conversion) -- the same ones
-  // Positions Overview totals. In % of cost the histogram leaves a carry-in
-  // out too: what it cost is unknown (lib/positionReturn). R needs only the
-  // P&L, so there it counts, and the phase card counts it either way.
+  // Closed positions, less cash (currency conversion). In % of cost a
+  // carry-in is left out too: what it cost is unknown (lib/positionReturn).
+  // R needs only the P&L, so there it counts.
   const closed = $derived(
     ($positions?.positions ?? []).filter((p) => !p.is_open && p.realized_pnl !== null && p.asset_category !== "CASH"),
   );
@@ -97,31 +96,27 @@
 
   const symbolCounts = $derived.by(() => {
     const m = new Map<string, number>();
-    for (const p of closed) m.set(p.symbol, (m.get(p.symbol) ?? 0) + 1);
+    for (const p of pool) m.set(p.symbol, (m.get(p.symbol) ?? 0) + 1);
     return m;
   });
-  const closedPositions = $derived(closed.filter((p) => !$statsSymbols.length || $statsSymbols.includes(p.symbol)));
+  const poolPositions = $derived(pool.filter((p) => !$statsSymbols.length || $statsSymbols.includes(p.symbol)));
 
   // The journal, for the popover's tags section; price changes, for its
   // price-change rules.
   void ensureJournal();
-  $effect(() => loadPriceChanges(closedPositions, $values.changeRules));
+  $effect(() => loadPriceChanges(poolPositions, $values.changeRules));
   const outcome = $derived(
-    applyPositionFilters(closedPositions, $values, {
+    applyPositionFilters(poolPositions, $values, {
       dateOf: (p) => p.exit_date,
       breadth: $breadthLookups,
       changes: $priceChanges,
       journal: $journal,
-      qqq: $qqqAtEntry,
     }),
   );
-  /** Every closed position the filters keep: the phase card's. */
-  const shownAll = $derived.by(() => {
+  const shown = $derived.by(() => {
     const kept = new Set(outcome.filtered);
-    return closedPositions.filter((p) => kept.has(p));
+    return poolPositions.filter((p) => kept.has(p));
   });
-  /** The histogram's: less carry-ins in % of cost. */
-  const shown = $derived($statsUnit === "pct" ? shownAll.filter((p) => positionReturn(p) !== null) : shownAll);
 
   // 1R follows the year and the filters: the average loss of what's shown.
   // The outlines before filtering are measured with the same 1R.
@@ -136,7 +131,7 @@
   const isFiltered = $derived(outcome.active || $statsSymbols.length > 0);
 
   const chips = $derived.by((): FilterChip[] => {
-    const list = filterChips(statsFilters, $values, $breadthLookups.ok, $journal?.groups, $qqqAtEntry.ok);
+    const list = filterChips(statsFilters, $values, $breadthLookups.ok, $journal?.groups);
     if ($statsSymbols.length)
       list.unshift({ key: "symbols", label: $statsSymbols.join(", "), remove: () => statsSymbols.set([]) });
     return list;
@@ -146,16 +141,13 @@
   const selected = $derived.by(() => {
     if (phasePick) {
       const pick = phasePick;
-      return shownAll.filter((p) => inPick(p, pick, $statsPhaseView, $qqqAtEntry));
+      return shown.filter((p) => inPick(p, pick, $statsPhaseView, $qqqAtEntry));
     }
     return selectedBin === null
       ? []
       : items.filter((it) => binOf(it.v, $statsUnit) === selectedBin).map((it) => it.p);
   });
   const pickZone = $derived(phasePick ? zoneOf(MARKET_PHASES, phasePick.phase ?? undefined) : null);
-  const pickName = $derived(
-    pickZone?.label ?? (phasePick?.phase === NO_PHASE ? MARKET_PHASES.noZone.label : "All phases"),
-  );
   function selectBin(bin: number | null) {
     selectedBin = bin;
     if (bin !== null) phasePick = null;
@@ -211,8 +203,8 @@
             changeError: $priceChanges.error,
             clip: (d) => clipToPeriod(d, $period),
           })}
-          categories={categoryCounts(closedPositions)}
-          matchCount={shownAll.length}
+          categories={categoryCounts(poolPositions)}
+          matchCount={shown.length}
         />
       </div>
     </div>
@@ -238,7 +230,7 @@
 
     <div class="gap"></div>
     <PhaseMonthly
-      positions={shownAll}
+      positions={shown}
       view={$statsPhaseView}
       onView={(v) => statsPhaseView.set(v)}
       {currency}
@@ -250,7 +242,7 @@
     {#if phasePick}
       <div class="picked">
         <span class="chip" style:--ink={pickZone?.ink ?? "var(--dim-55)"}>
-          <i class="ph"></i>{pickName} · {fmtMonthLong(phasePick.month)}
+          <i class="ph"></i>{pickZone?.label ?? "All phases"} · {fmtMonthLong(phasePick.month)}
           <button class="x" onclick={() => (phasePick = null)} aria-label="Show every month">×</button>
         </span>
         <span class="meta">

@@ -305,27 +305,6 @@ time in the cell (there's no separate Time column), and the day rows
 keep the long form. On a narrower screen the table scrolls sideways, and
 Realized P&L stays pinned at its right edge.
 
-### Filtering by QQQ market phase
-
-The **Filters** popover (Positions, the Overview's Monthly P&L card and
-Positions Stats) has a **QQQ market phase** section under Price change:
-
-- A switch picks which phase to go by: **On the day** (the default), as it
-  looked when you bought, or **As drawn today**, as today's chart draws
-  that day. It's saved with the filter.
-- A chip per phase, in its chart colour, with how many of the positions the
-  other filters keep were bought in it. Pick one or more to keep positions
-  bought in any of them. All eight always show, so they stay put when the
-  switch flips; ones with no positions are greyed at 0.
-- The filter chip reads, e.g., "Phase: Sideways · on the day". In a link
-  it's `phase=sideways` (plus `phaseView=drawn` for today's view).
-- Once a phase is picked, a position with no phase on its entry day (a
-  carry-in, or a day before QQQ has 200 days of prices) drops out. Until
-  QQQ's prices load the section isn't shown and nothing is filtered.
-- On Positions Stats, the filter's switch is separate from the phase
-  card's: you can filter to "Sideways as drawn today" and still see those
-  positions' cards by the phase they had on the day.
-
 ## Searching the Positions table
 
 The box in the middle of the Positions table's top row looks in each
@@ -384,13 +363,9 @@ and cash conversions aren't counted.
 ### By QQQ market phase
 
 Under the histogram, **Win rate, Realized P&L and positions in each market
-phase** groups every closed position (same year, symbols and filters) by
-QQQ's [market phase](#market-phases) on the day each was opened, and by the
-month it was sold, as on Monthly P&L. **All phases** adds up to the same
-total as Positions Overview's *Total realized (closed positions)*, and the
-Positions page's total with Status set to Closed, in R and in % of cost
-alike. Realized P&L on positions you still hold (partly sold) isn't
-counted, as on Overview: they have no final win or loss yet.
+phase** groups the same positions (same year, symbols and filters) by QQQ's
+[market phase](#market-phases) on the day each was opened, and by the month
+it was sold, as on Monthly P&L.
 
 - A card per phase the positions were opened in, plus **All phases**, shows
   its Realized P&L, positions and win rate (positions with P&L above $0, out
@@ -410,11 +385,8 @@ counted, as on Overview: they have no final win or loss yet.
 - Months with nothing sold show "none"; a run of 3 or more such months folds
   away, marked by a dashed line and "N mo. none before" on the next month.
   With many months the chart scrolls sideways and starts at the newest.
-- A position with no phase on its entry day gets a grey **No phase** card:
-  a carry-in, bought before the loaded statements so its entry day isn't
-  known, or a day before QQQ has 200 days of prices. In a single year, a
-  position bought the year before is a carry-in; with All selected it
-  usually isn't.
+- A position with no phase on its entry day (a carry-in, or a day before
+  QQQ has 200 days of prices) is left out, with a line saying how many.
 
 ## Market breadth (ABV/50, ABV/200)
 
@@ -631,8 +603,6 @@ frontend/
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters
   src/lib/components/PhaseMonthly.svelte  Positions Stats' card: win rate, P&L and positions per month by QQQ phase
   src/lib/components/ZonePill.svelte      a background zone (MA trend, phase) as a coloured pill
-  src/lib/components/PhaseFilter.svelte   the Filters popover's QQQ market phase section
-  src/lib/components/CountChip.svelte     a pickable chip with a count (journal tags, phases)
   src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
 ```

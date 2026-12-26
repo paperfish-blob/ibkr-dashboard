@@ -12,12 +12,11 @@
  * by every table on the page and kept for the session.
  */
 import { readable } from "svelte/store";
-import { api, type OHLCVBar, type Position } from "$lib/api";
+import { api, type OHLCVBar } from "$lib/api";
 import { onlyWeekendBetween } from "$lib/breadth";
 import { INDEX_MA_TREND, MARKET_PHASES, zoneOf, type BackgroundZone } from "$lib/chartBackgrounds";
 import { indexMaTrend } from "$lib/indicators";
 import { marketPhases, type PhaseSpan } from "$lib/marketPhases";
-import type { PhaseView } from "$lib/stores";
 
 /** The server's longest lookback (server.py, /api/market-data/ohlcv). */
 const LOOKBACK_DAYS = 3650;
@@ -107,15 +106,6 @@ function lookups(bars: OHLCVBar[]): QqqAtEntry {
       return { ...onDay(s, i), days: s ? s.to - s.from + 1 : 0, open: !!s && s === drawn.at(-1) };
     },
   };
-}
-
-/** The QQQ market phase a position was opened in, as `view` sees it: the
- *  phase's key, null on a day before MA 200 exists, undefined when the
- *  entry day isn't known (a carry-in) or QQQ has no close for it. */
-export function phaseKeyOf(p: Position, view: PhaseView, q: QqqAtEntry): string | null | undefined {
-  if (!p.open_date) return undefined;
-  const on = view === "then" ? q.phaseThen(p.open_date) : q.phaseDrawn(p.open_date);
-  return on === undefined ? undefined : (on.zone?.key ?? null);
 }
 
 /** Kept for the session; a failure isn't, so the next table retries. */
