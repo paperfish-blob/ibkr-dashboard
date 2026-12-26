@@ -60,7 +60,7 @@
    */
   import type { Snippet } from "svelte";
   import SegToggle from "./SegToggle.svelte";
-  import { fmtMoney, fmtPriceLike, num, toneOf } from "$lib/format";
+  import { fmtMoney, fmtMoneyWhole, fmtPriceLike, num, toneOf } from "$lib/format";
   import { fmtR, fmtReturn } from "$lib/positionReturn";
 
   interface Props {
@@ -135,7 +135,7 @@
   const bigWins = $derived(items.filter((it) => it.v >= BIG_WIN));
   const bigWinPnl = $derived(sumPnl(bigWins));
   const total = $derived(sumPnl(items));
-  const fmtWhole = (v: number) => fmtMoney(v, currency).replace(/\.\d\d$/, "");
+  const fmtWhole = (v: number) => fmtMoneyWhole(v, currency);
 
   /** Where a value sits across the plot, in % of its width. */
   const binW = $derived(100 / nBins);

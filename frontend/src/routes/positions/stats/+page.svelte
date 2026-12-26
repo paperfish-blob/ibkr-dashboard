@@ -7,7 +7,11 @@
    * Each position is measured in R by default -- its P&L ÷ 1R, the average
    * loss of the positions shown, so the average win lands on the Avg R:R
    * -- or, by the card's switch (statsUnit), as a % of what it cost.
-   * Clicking a bar lists its positions in the shared Positions table.
+   * Under it, PhaseMonthly: win rate, P&L and positions per month for each
+   * QQQ market phase the positions were opened in, the phase either as it
+   * looked on the day or as drawn today (statsPhaseView).
+   * Clicking a bar in either lists its positions in the shared Positions
+   * table; picking one lets go of the other.
    */
   import { onMount } from "svelte";
   import { browser } from "$app/environment";
@@ -22,6 +26,9 @@
   import FilterChips from "$lib/components/FilterChips.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
+  import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
+  import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { fmtMoney, num, toneOf } from "$lib/format";
   import { ensureJournal, journal } from "$lib/journal";
   import { breadthLookups } from "$lib/breadth";
@@ -36,6 +43,7 @@
     statsFilters,
     statsSymbols,
     statsUnit,
+    statsPhaseView,
     type StatsUnit,
   } from "$lib/stores";
   import {
@@ -62,9 +70,11 @@
     clearFilters(statsFilters);
     statsSymbols.set([]);
     selectedBin = null;
+    phasePick = null;
     goto("/positions/stats", { replaceState: true, noScroll: true, keepFocus: true });
   }
   let selectedBin = $state<number | null>(null);
+  let phasePick = $state<PhasePick | null>(null);
   if (browser) handleReset(page.url);
   afterNavigate(({ to }) => {
     if (to) handleReset(to.url);
@@ -128,9 +138,24 @@
   });
 
   // The picked bar's positions, newest first as the API sends them.
-  const selected = $derived(
-    selectedBin === null ? [] : items.filter((it) => binOf(it.v, $statsUnit) === selectedBin).map((it) => it.p),
-  );
+  const selected = $derived.by(() => {
+    if (phasePick) {
+      const pick = phasePick;
+      return shown.filter((p) => inPick(p, pick, $statsPhaseView, $qqqAtEntry));
+    }
+    return selectedBin === null
+      ? []
+      : items.filter((it) => binOf(it.v, $statsUnit) === selectedBin).map((it) => it.p);
+  });
+  const pickZone = $derived(phasePick ? zoneOf(MARKET_PHASES, phasePick.phase ?? undefined) : null);
+  function selectBin(bin: number | null) {
+    selectedBin = bin;
+    if (bin !== null) phasePick = null;
+  }
+  function selectPhase(pick: PhasePick | null) {
+    phasePick = pick;
+    if (pick) selectedBin = null;
+  }
   function setUnit(unit: StatsUnit) {
     if (unit === $statsUnit) return;
     statsUnit.set(unit);
@@ -194,7 +219,7 @@
       {currency}
       {leftOut}
       selected={selectedBin}
-      onSelect={(bin) => (selectedBin = bin)}
+      onSelect={selectBin}
     >
       {#snippet banner()}
         {#if isFiltered}
@@ -204,7 +229,29 @@
     </ReturnHistogram>
 
     <div class="gap"></div>
-    {#if selectedBin !== null}
+    <PhaseMonthly
+      positions={shown}
+      view={$statsPhaseView}
+      onView={(v) => statsPhaseView.set(v)}
+      {currency}
+      selected={phasePick}
+      onSelect={selectPhase}
+    />
+
+    <div class="gap"></div>
+    {#if phasePick}
+      <div class="picked">
+        <span class="chip" style:--ink={pickZone?.ink ?? "var(--dim-55)"}>
+          <i class="ph"></i>{pickZone?.label ?? "All phases"} · {fmtMonthLong(phasePick.month)}
+          <button class="x" onclick={() => (phasePick = null)} aria-label="Show every month">×</button>
+        </span>
+        <span class="meta">
+          {selected.length} position{selected.length === 1 ? "" : "s"} ·
+          <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
+        </span>
+      </div>
+      <PositionsBrowser positions={selected} {currency} groupBy="exit" showReturn {oneR} />
+    {:else if selectedBin !== null}
       <div class="picked">
         <span class="chip" class:dn={binIsLoss(selectedBin, $statsUnit)}>
           <i></i>{binLabel(selectedBin, $statsUnit)}
@@ -218,7 +265,7 @@
       <PositionsBrowser positions={selected} {currency} groupBy="exit" showReturn {oneR} />
     {:else}
       <div class="pick-hint">
-        Click a bar to list its positions here, in the same table as the Positions page: day rows, search, and the side
+        Click a bar in either chart to list its positions here, in the same table as the Positions page: day rows, search, and the side
         panel on a ticker.
       </div>
     {/if}
@@ -272,6 +319,9 @@
   }
   .chip.dn i {
     background: var(--dn);
+  }
+  .chip i.ph {
+    background: var(--ink);
   }
   .x {
     width: 18px;

@@ -295,9 +295,9 @@ chart backgrounds, whichever background the charts are set to.
   phase: which day of the phase it was and the move so far, then and as
   drawn today, and the phase on the day you sold.
 - Both use one request for QQQ's daily bars, as far back as the server goes
-  (10 years), shared by the Positions and Positions Stats tables. A
-  carry-in, whose entry day isn't known, shows "—", as does a day QQQ has
-  no close for yet.
+  (10 years), shared by the Positions and Positions Stats tables and the
+  Stats page's phase card. A carry-in, whose entry day isn't known, shows
+  "—", as does a day QQQ has no close for yet.
 
 To fit every column on a 1900px-wide screen, each cell is on one line:
 the Date and Exit Date cells read "Oct 12, 2026 Mon 09:41:39", with the
@@ -359,6 +359,34 @@ and cash conversions aren't counted.
   its own filters, so setting one here doesn't change Positions. With a
   filter on, the bars keep the unfiltered scale and a dashed outline shows
   each bar's size before filtering, measured with the same 1R.
+
+### By QQQ market phase
+
+Under the histogram, **Win rate, Realized P&L and positions in each market
+phase** groups the same positions (same year, symbols and filters) by QQQ's
+[market phase](#market-phases) on the day each was opened, and by the month
+it was sold, as on Monthly P&L.
+
+- A card per phase the positions were opened in, plus **All phases**, shows
+  its Realized P&L, positions and win rate (positions with P&L above $0, out
+  of all). Click a card to chart that phase month by month: a P&L bar per
+  month, with its positions and win rate under it. Every phase is drawn on
+  the same dollar scale, so picking a card shows its months against the
+  others.
+- The **QQQ phase** switch picks which phase: **On the day** (the default),
+  worked out only from QQQ's closes up to the entry day, what you could have
+  seen then; or **As drawn today**, the phase today's chart shows for that
+  day, with hindsight. The page remembers it. Phases are redrawn as the
+  market moves (a sideways stretch is only known after 30 days), so the two
+  often differ; the ⓘ says how many of the positions shown change phase.
+- Hover a month for its positions, won · lost, win rate, P&L and P&L per
+  position. Click it to list those positions below, in the same table a
+  histogram bar fills; picking one lets go of the other.
+- Months with nothing sold show "none"; a run of 3 or more such months folds
+  away, marked by a dashed line and "N mo. none before" on the next month.
+  With many months the chart scrolls sideways and starts at the newest.
+- A position with no phase on its entry day (a carry-in, or a day before
+  QQQ has 200 days of prices) is left out, with a line saying how many.
 
 ## Market breadth (ABV/50, ABV/200)
 
@@ -572,7 +600,9 @@ frontend/
   src/lib/qqqAtEntry.ts                  QQQ's MA trend and phase on a day, for the table's QQQ columns
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
-  src/routes/positions/stats/     Positions Stats: the return histogram, with the Positions filters
+  src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters
+  src/lib/components/PhaseMonthly.svelte  Positions Stats' card: win rate, P&L and positions per month by QQQ phase
+  src/lib/components/ZonePill.svelte      a background zone (MA trend, phase) as a coloured pill
   src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter
 ```

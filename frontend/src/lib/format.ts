@@ -71,6 +71,11 @@ export function fmtMoney(value: number, currency = "USD"): string {
   }).format(value);
 }
 
+/** Signed currency without cents: "+$1,235" / "-$1,235". */
+export function fmtMoneyWhole(value: number, currency = "USD"): string {
+  return fmtMoney(value, currency).replace(/\.\d\d$/, "");
+}
+
 /** Plain number with a fixed floor of 2 decimals and a variable ceiling. */
 export function fmtNum(value: number, maxFrac = 2): string {
   return new Intl.NumberFormat("en-US", {

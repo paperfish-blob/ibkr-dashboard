@@ -1,0 +1,720 @@
+<script lang="ts" module>
+  import type { Position as ModPosition } from "$lib/api";
+  import type { QqqAtEntry } from "$lib/qqqAtEntry";
+  import type { StatsPhaseView } from "$lib/stores";
+
+  /** A month of one phase picked in the chart: `phase` null for all
+   *  phases; `month` as "2026-06". */
+  export interface PhasePick {
+    phase: string | null;
+    month: string;
+  }
+
+  /** The QQQ market phase a position was opened in, as `view` sees it: the
+   *  phase's key, null on a day before MA 200 exists, undefined when the
+   *  entry day isn't known (a carry-in) or QQQ has no close for it. */
+  export function phaseKeyOf(p: ModPosition, view: StatsPhaseView, q: QqqAtEntry): string | null | undefined {
+    if (!p.open_date) return undefined;
+    const on = view === "then" ? q.phaseThen(p.open_date) : q.phaseDrawn(p.open_date);
+    return on === undefined ? undefined : (on.zone?.key ?? null);
+  }
+
+  /** The month a position counts in: the month it was sold, as on Monthly
+   *  P&L. */
+  export const monthOf = (p: ModPosition): string | undefined => p.exit_date?.slice(0, 7);
+
+  /** Whether a position is in a pick. */
+  export function inPick(p: ModPosition, pick: PhasePick, view: StatsPhaseView, q: QqqAtEntry): boolean {
+    if (monthOf(p) !== pick.month) return false;
+    const key = phaseKeyOf(p, view, q);
+    return key !== undefined && key !== null && (pick.phase === null || key === pick.phase);
+  }
+
+  /** "June 2026". */
+  export function fmtMonthLong(month: string): string {
+    const [y, m] = month.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  }
+</script>
+
+<script lang="ts">
+  /**
+   * Win rate, Realized P&L and positions for each QQQ market phase, month by
+   * month: a card per phase the positions were opened in (plus All phases)
+   * with its totals, and under them the picked phase's months as P&L bars,
+   * with positions and win rate under each month.
+   *
+   * The phase is QQQ's on the day each position was opened (lib/qqqAtEntry),
+   * either as it looked then or as today's chart draws that day (`view`);
+   * the month is the one it was sold in. Positions with no phase -- a
+   * carry-in, or a day before QQQ's MA 200 -- are left out and counted.
+   * Clicking a month picks it (onSelect); clicking it again lets go.
+   */
+  import SegToggle from "./SegToggle.svelte";
+  import ZonePill from "./ZonePill.svelte";
+  import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
+  import { fmtMoney, fmtMoneyWhole, num, toneOf } from "$lib/format";
+  import { qqqAtEntry } from "$lib/qqqAtEntry";
+
+  interface Props {
+    /** The closed positions to count, after the page's filters. */
+    positions: ModPosition[];
+    view: StatsPhaseView;
+    onView?: (view: StatsPhaseView) => void;
+    currency?: string;
+    selected?: PhasePick | null;
+    onSelect?: (pick: PhasePick | null) => void;
+  }
+  let { positions, view, onView, currency = "USD", selected = null, onSelect }: Props = $props();
+
+  const VIEWS = [
+    { value: "then", label: "On the day" },
+    { value: "drawn", label: "As drawn today" },
+  ];
+  const VIEW_WORDS: Record<StatsPhaseView, string> = { then: "on the day you bought", drawn: "as drawn today" };
+
+  interface Row {
+    p: ModPosition;
+    key: string;
+    month: string;
+    pnl: number;
+  }
+  const rows = $derived.by((): Row[] => {
+    const q = $qqqAtEntry;
+    if (!q.ok) return [];
+    const out: Row[] = [];
+    for (const p of positions) {
+      const key = phaseKeyOf(p, view, q);
+      const month = monthOf(p);
+      if (key && month) out.push({ p, key, month, pnl: num(p.realized_pnl) });
+    }
+    return out;
+  });
+  const leftOut = $derived($qqqAtEntry.ok ? positions.length - rows.length : 0);
+  /** How many change phase between the two views, for the "i". */
+  const changed = $derived.by(() => {
+    const q = $qqqAtEntry;
+    if (!q.ok) return 0;
+    let n = 0;
+    for (const p of positions) {
+      const a = phaseKeyOf(p, "then", q);
+      const b = phaseKeyOf(p, "drawn", q);
+      if (a && b && a !== b) n++;
+    }
+    return n;
+  });
+
+  // Every month from the first sale to the last, empty ones too -- but a
+  // run of GAP_MIN or more months with no sale at all folds away, marked on
+  // the month after it (gapBefore), so years without trading don't fill
+  // the chart.
+  const GAP_MIN = 3;
+  const allMonths = $derived.by(() => {
+    if (!rows.length) return [];
+    let lo = rows[0].month;
+    let hi = lo;
+    for (const r of rows) {
+      if (r.month < lo) lo = r.month;
+      if (r.month > hi) hi = r.month;
+    }
+    const out: string[] = [];
+    let [y, m] = lo.split("-").map(Number);
+    for (let s = lo; s <= hi; s = `${y}-${String(m).padStart(2, "0")}`) {
+      out.push(s);
+      if (++m > 12) {
+        m = 1;
+        y++;
+      }
+    }
+    return out;
+  });
+  const months = $derived.by(() => {
+    const sold = new Set(rows.map((r) => r.month));
+    const out: string[] = [];
+    const gaps = new Map<string, number>();
+    let run: string[] = [];
+    for (const month of allMonths) {
+      if (!sold.has(month)) {
+        run.push(month);
+        continue;
+      }
+      if (run.length >= GAP_MIN) gaps.set(month, run.length);
+      else out.push(...run);
+      run = [];
+      out.push(month);
+    }
+    return { list: out, gapBefore: gaps };
+  });
+
+  // The phases the positions were opened in, in the background's order.
+  const phases = $derived(MARKET_PHASES.zones.filter((z) => rows.some((r) => r.key === z.key)));
+
+  interface Tally {
+    n: number;
+    wins: number;
+    pnl: number;
+  }
+  const tally = (list: Row[]): Tally => ({
+    n: list.length,
+    wins: list.filter((r) => r.pnl > 0).length,
+    pnl: list.reduce((a, r) => a + r.pnl, 0),
+  });
+  const ofPhase = (key: string | null) => (key === null ? rows : rows.filter((r) => r.key === key));
+  const cards = $derived([null, ...phases.map((z) => z.key)].map((key) => ({ key, ...tally(ofPhase(key)) })));
+  const rate = (t: Tally) => (t.n ? (t.wins / t.n) * 100 : 0);
+
+  // The picked card; one that's gone after a filter or a switch falls back
+  // to All phases.
+  let picked = $state<string | null>(null);
+  const phase = $derived(picked !== null && phases.some((z) => z.key === picked) ? picked : null);
+  function pickCard(key: string | null) {
+    picked = key;
+    if (selected) onSelect?.(null);
+  }
+  const zone = $derived(zoneOf(MARKET_PHASES, phase ?? undefined));
+  const phaseName = $derived(zone?.label ?? "All phases");
+
+  const perMonth = $derived.by(() => {
+    const list = ofPhase(phase);
+    return months.list.map((month) => ({ month, ...tally(list.filter((r) => r.month === month)) }));
+  });
+
+  // One scale for every phase and All phases, so picking a card shows its
+  // months against the same dollars. Bars grow up from the zero line for
+  // a gain and down for a loss; the plot gives each side the room its
+  // biggest needs.
+  const PLOT = 180;
+  const extent = $derived.by(() => {
+    let up = 0;
+    let dn = 0;
+    for (const key of [null, ...phases.map((z) => z.key)]) {
+      const list = ofPhase(key);
+      for (const month of months.list) {
+        const v = tally(list.filter((r) => r.month === month)).pnl;
+        if (v > up) up = v;
+        if (-v > dn) dn = -v;
+      }
+    }
+    return { up, dn, per: up + dn > 0 ? PLOT / (up + dn) : 0 };
+  });
+
+  const shortMonth = (month: string) =>
+    new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+
+  // The month's detail floats over the page, so the chart's sideways
+  // scroll doesn't clip it.
+  const TIP_W = 230;
+  let tip = $state<{ i: number; left: number; bottom: number } | null>(null);
+  function show(e: Event, i: number) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - TIP_W / 2, window.innerWidth - TIP_W - 8));
+    tip = { i, left, bottom: window.innerHeight - r.top + 6 };
+  }
+  const hide = () => (tip = null);
+  const tipMonth = $derived(tip ? perMonth[tip.i] : null);
+
+  // The newest months are the ones to see first: start scrolled to them.
+  let scroller = $state<HTMLElement | null>(null);
+  $effect(() => {
+    void months.list.length;
+    if (scroller) scroller.scrollLeft = scroller.scrollWidth;
+  });
+  const isSel = (month: string) => !!selected && selected.phase === phase && selected.month === month;
+  const whole = (v: number) => fmtMoneyWhole(v, currency);
+</script>
+
+<div class="panel">
+  <div class="hd">
+    <div class="hd-left">
+      <div class="eyebrow">By QQQ market phase · per month</div>
+      <div class="title">Win rate, Realized P&amp;L and positions in each market phase</div>
+      <div class="caption">
+        The QQQ market phase on the day you bought, by the month you sold. Pick a card to see that phase month by
+        month.
+      </div>
+    </div>
+    <div class="hd-right">
+      <div class="switch">
+        <SegToggle label="QQQ phase" options={VIEWS} active={view} onChange={(v) => onView?.(v as StatsPhaseView)} />
+        <span class="info" tabindex="0" role="button" aria-label="About the two views">
+          ⓘ
+          <span class="info-box" role="tooltip">
+            <b>On the day</b>: the phase worked out only from QQQ's closes up to the day you bought, what you could have
+            seen then.<br /><br />
+            <b>As drawn today</b>: the phase today's chart shows for that day, with hindsight. A sideways stretch is
+            only known after 30 days and an uptrend only becomes a pullback once QQQ is 8% off its top, so the two
+            often differ{#if changed}: {changed} of these {positions.length} positions change phase{/if}.
+          </span>
+        </span>
+      </div>
+      {#if rows.length}
+        <div class="counts"><b>{rows.length}</b> closed positions · the month you sold</div>
+        <div class="hint">Hover a month for its numbers, click it to list its positions</div>
+      {/if}
+    </div>
+  </div>
+
+  <div class="body">
+    {#if !$qqqAtEntry.ok}
+      <div class="empty">Loading QQQ's daily prices…</div>
+    {:else if !rows.length}
+      <div class="empty">No closed positions with a QQQ phase match these filters.</div>
+    {:else}
+      <div class="cards">
+        {#each cards as c (c.key ?? "all")}
+          <button class="card" class:sel={c.key === phase} aria-pressed={c.key === phase} onclick={() => pickCard(c.key)}>
+            {#if c.key === null}
+              <span class="all-pill">All phases</span>
+            {:else}
+              <ZonePill zone={zoneOf(MARKET_PHASES, c.key)} />
+            {/if}
+            <b class="c-pnl {toneOf(c.pnl)}">{whole(c.pnl)}</b>
+            <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> won</span>
+            <span class="c-bar"><i style:width="{rate(c)}%"></i></span>
+          </button>
+        {/each}
+      </div>
+
+      <div class="chart-title">{phaseName} · Realized P&amp;L per month</div>
+      <div class="scroll" bind:this={scroller}>
+        <div class="grid" style:--cols={months.list.length} onmouseleave={hide} role="group" aria-label="{phaseName} by month">
+          <span class="row-k bars-k"></span>
+          {#each perMonth as m, i (m.month)}
+            <button
+              class="col"
+              class:gap={months.gapBefore.has(m.month)}
+              class:sel={isSel(m.month)}
+              class:dim={!!selected && selected.phase === phase && !isSel(m.month)}
+              disabled={!m.n}
+              aria-label="{fmtMonthLong(m.month)}: {m.n} positions, {whole(m.pnl)}"
+              aria-pressed={isSel(m.month)}
+              onpointerenter={(e) => m.n && show(e, i)}
+              onfocus={(e) => m.n && show(e, i)}
+              onblur={hide}
+              onclick={() => onSelect?.(isSel(m.month) ? null : { phase, month: m.month })}
+            >
+              <span class="up" style:height="{extent.up * extent.per + 18}px">
+                {#if m.n && m.pnl >= 0}
+                  <em class="pos">{whole(m.pnl)}</em>
+                  <i class="bar pos" style:height="max({m.pnl * extent.per}px, 2px)"></i>
+                {/if}
+              </span>
+              <span class="dn" style:height="{extent.dn * extent.per + 18}px">
+                {#if m.n && m.pnl < 0}
+                  <i class="bar neg" style:height="max({-m.pnl * extent.per}px, 2px)"></i>
+                  <em class="neg">{whole(m.pnl)}</em>
+                {:else if !m.n}
+                  <span class="none">none</span>
+                {/if}
+              </span>
+            </button>
+          {/each}
+
+          <span class="row-k"></span>
+          {#each perMonth as m, i (m.month)}
+            {@const skipped = months.gapBefore.get(m.month)}
+            <span class="month" class:gap={!!skipped} title={skipped ? `${skipped} months with nothing sold before it` : undefined}>
+              {shortMonth(m.month)}
+              {#if i === 0 || skipped || m.month.endsWith("-01")}<small>{m.month.slice(0, 4)}</small>{/if}
+              {#if skipped}<small class="skip">{skipped} mo. none before</small>{/if}
+            </span>
+          {/each}
+
+          <span class="row-k line">Positions</span>
+          {#each perMonth as m (m.month)}
+            <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n}>{m.n || "—"}</span>
+          {/each}
+
+          <span class="row-k line">Win rate</span>
+          {#each perMonth as m (m.month)}
+            <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n}>
+              {#if m.n}<span class="rate" style:--a="{6 + rate(m) * 0.5}%">{rate(m).toFixed(0)}%</span>{:else}—{/if}
+            </span>
+          {/each}
+        </div>
+      </div>
+      {#if leftOut > 0}
+        <div class="note">
+          {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: no QQQ phase on the day
+          {leftOut === 1 ? "it was" : "they were"} opened (opened before the loaded statements, or before QQQ has 200 days
+          of prices).
+        </div>
+      {/if}
+    {/if}
+  </div>
+
+  {#if tip && tipMonth}
+    <div class="tip" role="tooltip" style:left="{tip.left}px" style:bottom="{tip.bottom}px" style:width="{TIP_W}px">
+      <div class="t-head">{fmtMonthLong(tipMonth.month)} · {phaseName}</div>
+      <div class="t-sub">Phase {VIEW_WORDS[view]}</div>
+      <div class="t-row"><span>Positions</span><b>{tipMonth.n}</b></div>
+      <div class="t-row"><span>Won · lost</span><b>{tipMonth.wins} · {tipMonth.n - tipMonth.wins}</b></div>
+      <div class="t-row"><span>Win rate</span><b>{rate(tipMonth).toFixed(0)}%</b></div>
+      <div class="t-row">
+        <span>Realized P&amp;L</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl, currency)}</b>
+      </div>
+      <div class="t-row">
+        <span>Per position</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl / tipMonth.n, currency)}</b>
+      </div>
+      <div class="t-foot">{isSel(tipMonth.month) ? "Click to let go" : "Click to list them below"}</div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border-05);
+    border-radius: var(--radius-lg);
+  }
+  .hd {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--border-05);
+  }
+  .hd-left {
+    flex: 1 1 320px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .eyebrow {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-medium);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--dim-55);
+  }
+  .title {
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .caption {
+    font-size: var(--text-2xs);
+    color: var(--dim-45);
+    letter-spacing: 0.01em;
+    margin-top: 2px;
+  }
+  .hd-right {
+    text-align: right;
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+    line-height: 1.6;
+  }
+  .hd-right b {
+    color: var(--text);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+  }
+  .hint {
+    color: var(--dim-45);
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .info {
+    position: relative;
+    color: var(--dim-45);
+    font-size: var(--text-sm);
+    cursor: help;
+    line-height: 1;
+  }
+  .info:hover,
+  .info:focus-visible {
+    color: var(--text);
+    outline: none;
+  }
+  .info-box {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    z-index: 20;
+    width: 340px;
+    padding: 12px 14px;
+    background: var(--ink);
+    color: var(--on-ink);
+    border-radius: var(--radius-md);
+    box-shadow: 0 10px 28px rgba(var(--ink-rgb), 0.2);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    text-align: left;
+  }
+  .info-box b {
+    color: inherit;
+  }
+  .info:hover .info-box,
+  .info:focus .info-box {
+    display: block;
+  }
+
+  .body {
+    padding: 16px 22px 18px;
+  }
+  .empty {
+    padding: 30px;
+    text-align: center;
+    font-size: var(--text-sm);
+    color: var(--dim-55);
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 12px 14px;
+    text-align: left;
+    background: var(--surface);
+    border: 1px solid var(--border-08);
+    border-radius: var(--radius-md);
+    font: inherit;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .card:hover {
+    border-color: var(--border-18);
+  }
+  .card.sel {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-bg);
+  }
+  .all-pill {
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: rgba(var(--ink-rgb), 0.06);
+    color: var(--dim-70);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+  }
+  .c-pnl {
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    font-variant-numeric: tabular-nums;
+  }
+  .c-sub {
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+  }
+  .c-sub em {
+    font-style: normal;
+    font-weight: var(--weight-semibold);
+    color: var(--text);
+  }
+  .c-bar {
+    width: 100%;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-08);
+  }
+  .c-bar i {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  .chart-title {
+    margin: 20px 0 8px;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 84px repeat(var(--cols), minmax(64px, 1fr));
+    font-variant-numeric: tabular-nums;
+  }
+  .row-k {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dim-55);
+    display: flex;
+    align-items: center;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+  }
+  .col:disabled {
+    cursor: default;
+  }
+  .col:not(:disabled):hover,
+  .col:focus-visible {
+    background: rgba(var(--ink-rgb), 0.035);
+    outline: none;
+  }
+  .up,
+  .dn {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .up {
+    justify-content: flex-end;
+    border-bottom: 1px solid var(--border-18);
+  }
+  .bar {
+    display: block;
+    width: 56%;
+    max-width: 64px;
+    transition: opacity 0.12s;
+  }
+  .bar.pos {
+    background: var(--up);
+    border-radius: 4px 4px 0 0;
+  }
+  .bar.neg {
+    background: var(--dn);
+    border-radius: 0 0 4px 4px;
+  }
+  .col.dim .bar {
+    opacity: 0.3;
+  }
+  .col.sel .bar {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--ink);
+  }
+  .col em {
+    font-style: normal;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    margin: 2px 0;
+    white-space: nowrap;
+  }
+  .none {
+    margin-top: 4px;
+    font-size: var(--text-2xs);
+    color: var(--dim-35);
+  }
+  .month {
+    padding: 8px 0 10px;
+    text-align: center;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    color: var(--dim-70);
+  }
+  .month small {
+    display: block;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-medium);
+    color: var(--dim-45);
+  }
+  /* Months with nothing sold were folded away before this one. */
+  .gap {
+    border-left: 1.5px dashed var(--border-18);
+  }
+  .month .skip {
+    color: var(--dim-35);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+  }
+  .line {
+    border-top: 1px solid var(--border-05);
+    padding: 6px 0;
+  }
+  .cell {
+    text-align: center;
+    font-size: var(--text-xs);
+    color: var(--text);
+  }
+  .cell.nil {
+    color: var(--dim-35);
+  }
+  .rate {
+    display: inline-block;
+    min-width: 38px;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent) var(--a), transparent);
+    font-weight: var(--weight-semibold);
+  }
+  .note {
+    margin-top: 12px;
+    font-size: var(--text-2xs);
+    color: var(--dim-45);
+  }
+  .pos {
+    color: var(--up);
+  }
+  .neg {
+    color: var(--dn);
+  }
+
+  .tip {
+    position: fixed;
+    z-index: 50;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    font-size: var(--text-xs);
+    pointer-events: none;
+  }
+  .t-head {
+    font-weight: var(--weight-semibold);
+    color: var(--text);
+  }
+  .t-sub {
+    color: var(--dim-55);
+    font-size: var(--text-2xs);
+    margin-bottom: 4px;
+  }
+  .t-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    color: var(--dim-55);
+    font-variant-numeric: tabular-nums;
+    margin-top: 3px;
+  }
+  .t-row b {
+    color: var(--text);
+    font-weight: var(--weight-semibold);
+  }
+  .t-row b.pos {
+    color: var(--up);
+  }
+  .t-row b.neg {
+    color: var(--dn);
+  }
+  .t-foot {
+    color: var(--dim-45);
+    font-size: var(--text-2xs);
+    margin-top: 5px;
+  }
+</style>

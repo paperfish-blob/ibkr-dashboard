@@ -12,6 +12,7 @@
   import { fmtFullDate, EM_DASH } from "$lib/format";
   import { fmtMove, INDEX_MA_TREND, MARKET_PHASES, type BackgroundZone } from "$lib/chartBackgrounds";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
+  import ZonePill from "./ZonePill.svelte";
 
   interface Props {
     /** null for a carry-in, whose entry day isn't known. */
@@ -43,11 +44,7 @@
 </script>
 
 {#snippet pill(zone: BackgroundZone | null, none: string, short = false)}
-  {#if zone}
-    <span class="pill" style:--ink={zone.ink}><i></i>{(short && zone.short) || zone.label}</span>
-  {:else}
-    <span class="pill none"><i></i>{none}</span>
-  {/if}
+  <ZonePill {zone} {none} {short} />
 {/snippet}
 
 {#snippet tipBox(which: "trend" | "phase")}
@@ -146,26 +143,6 @@
   }
   .dash {
     color: var(--dim-35);
-  }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 8px 2px 6px;
-    border-radius: var(--radius-pill);
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-    background: color-mix(in srgb, var(--ink) 11%, transparent);
-  }
-  .pill i {
-    width: 7px;
-    height: 7px;
-    border-radius: 2px;
-    background: var(--ink);
-  }
-  .pill.none {
-    --ink: var(--dim-55);
   }
   /* Today's chart draws the day as another phase: that phase's colour. */
   .redrawn {
