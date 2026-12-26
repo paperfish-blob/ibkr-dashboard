@@ -290,7 +290,7 @@
               <ZonePill zone={zoneOf(MARKET_PHASES, c.key)} />
             {/if}
             <b class="c-pnl {toneOf(c.pnl)}">{whole(c.pnl)}</b>
-            <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> won</span>
+            <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> win rate</span>
             <span class="c-bar"><i style:width="{rate(c)}%"></i></span>
           </button>
         {/each}
