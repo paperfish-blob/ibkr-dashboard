@@ -10,6 +10,7 @@ import type { Timeframe } from "$lib/timeframe";
 import type { ChartBackgroundChoice } from "$lib/chartBackgrounds";
 import {
   api,
+  type CarryInMode,
   type HistoryStatus,
   type PnLResponse,
   type PositionsResponse,
@@ -80,14 +81,42 @@ export const positions = writable<PositionsResponse | null>(null);
 export const positionsLoading = writable(true);
 export const positionsError = writable<string | null>(null);
 
+/** The shared response every positions page but Positions reads: every
+ *  position, carry-ins included -- each page hides them itself where it
+ *  needs to (lib/positionFilters carryInMatches). */
 export async function refreshPositions(): Promise<void> {
   positionsError.set(null);
   try {
-    positions.set(await api.positions(get(period)));
+    positions.set(await api.positions(get(period), "include"));
   } catch (e) {
     positionsError.set(e instanceof Error ? e.message : "Failed to load positions");
   } finally {
     positionsLoading.set(false);
+  }
+}
+
+/** The Positions page's own response: the API filters its carry-ins
+ *  (carry_in), by the page's Carry-in only and Group by. */
+export const positionsPage = writable<PositionsResponse | null>(null);
+export const positionsPageLoading = writable(true);
+export const positionsPageError = writable<string | null>(null);
+
+// Each call is numbered: an answer older than the latest call is dropped,
+// so a quick toggle -- or the poll overlapping a switch -- can't land the
+// set the page no longer asks for.
+let positionsPageCall = 0;
+export async function refreshPositionsPage(carryIn: CarryInMode): Promise<void> {
+  const call = ++positionsPageCall;
+  try {
+    const res = await api.positions(get(period), carryIn);
+    if (call !== positionsPageCall) return;
+    positionsPage.set(res);
+    positionsPageError.set(null);
+  } catch (e) {
+    if (call !== positionsPageCall) return;
+    positionsPageError.set(e instanceof Error ? e.message : "Failed to load positions");
+  } finally {
+    if (call === positionsPageCall) positionsPageLoading.set(false);
   }
 }
 
@@ -426,7 +455,9 @@ if (browser) {
 /** Which date the Positions table's day bands key off, shared with
  *  Positions Overview. "entry" (the default) groups by when a position was
  *  opened, so it shows how a day's opens eventually turned out even if some
- *  took days to close; "exit" matches money actually realized that day. */
+ *  took days to close -- and leaves carry-ins out, having no entry day,
+ *  unless Carry-in only is on; "exit" matches money actually realized that
+ *  day. */
 export const posGroupBy = persisted<PosGroupBy>("ibkr.pos.groupBy2", "entry");
 /** The Positions Stats page's own Group by -- kept apart from the Positions
  *  page's, and by entry date unless switched: the day each position's QQQ

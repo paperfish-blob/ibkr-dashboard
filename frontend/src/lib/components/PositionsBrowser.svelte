@@ -25,8 +25,13 @@
     showReturn?: boolean;
     /** The table's R column: realized P&L ÷ this (see PositionsTable). */
     oneR?: number | null;
+    /** Every position the page loaded, for the side panel to find one whose
+     *  row a filter has hidden. Defaults to the shared positions store; the
+     *  Positions page passes its own response, which it loads instead. */
+    all?: Position[];
   }
-  let { positions, currency = "USD", groupBy = "exit", showReturn = false, oneR = null }: Props = $props();
+  let { positions, currency = "USD", groupBy = "exit", showReturn = false, oneR = null, all }: Props = $props();
+  const lookup = $derived(all ?? $allPositions?.positions ?? null);
 
   let search = $state("");
   const shown = $derived(searchPositions(positions, search, $journal));
@@ -45,12 +50,12 @@
   const panelPosition = $derived.by((): Position | null => {
     if (panelKey === null) return null;
     if (panelIndex >= 0) return tableOrder[panelIndex];
-    return $allPositions ? (findPositionByParams($allPositions.positions, new URLSearchParams(panelKey)) ?? null) : null;
+    return lookup ? (findPositionByParams(lookup, new URLSearchParams(panelKey)) ?? null) : null;
   });
   // Gone from the data entirely (e.g. a different period loaded) -- nothing
   // left to show.
   $effect(() => {
-    if (panelKey !== null && $allPositions && !panelPosition) panelKey = null;
+    if (panelKey !== null && lookup && !panelPosition) panelKey = null;
   });
   function stepPanel(delta: 1 | -1) {
     const next = tableOrder[panelIndex + delta];

@@ -27,8 +27,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from .models import FlexResult, Position, PositionLeg, RealizedTrade
+
+# Which carry-ins GET /api/positions keeps: all of them with the rest
+# ("include", the default), none ("exclude"), or nothing but them ("only").
+# The frontend's carryInMatches (lib/positionFilters.ts) takes the same three.
+CarryIn = Literal["include", "exclude", "only"]
 
 
 @dataclass
@@ -301,3 +307,11 @@ def build_positions(flex_result: FlexResult) -> list[Position]:
 
     positions.sort(key=_last_activity, reverse=True)
     return positions
+
+
+def filter_carry_in(positions: list[Position], mode: CarryIn) -> list[Position]:
+    """The positions `mode` keeps (see CarryIn), in the order given."""
+    if mode == "include":
+        return positions
+    want = mode == "only"
+    return [p for p in positions if p.is_carry_in == want]

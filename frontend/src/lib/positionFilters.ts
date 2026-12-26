@@ -1,5 +1,12 @@
 import { derived, type Readable } from "svelte/store";
-import { journalKey, type IsoDate, type JournalGroup, type JournalResponse, type Position } from "$lib/api";
+import {
+  journalKey,
+  type CarryInMode,
+  type IsoDate,
+  type JournalGroup,
+  type JournalResponse,
+  type Position,
+} from "$lib/api";
 import { num } from "$lib/format";
 import type { BreadthLookups } from "$lib/breadth";
 import type { PositionFilterControls } from "$lib/components/AdvancedFilters.svelte";
@@ -233,6 +240,16 @@ export interface FilterOutcome {
    *  how many carry each tag, and how many carry none. Null until the
    *  journal loads. */
   journal: { groups: JournalGroup[]; counts: Map<string, number>; untagged: number } | null;
+}
+
+export type { CarryInMode };
+
+/** Whether `mode` (the API's carry_in, lib/api CarryInMode) keeps the
+ *  position: for a page that reads the shared carry_in=include response
+ *  and hides carry-ins itself, like Open Positions. The Positions page asks
+ *  the API instead (refreshPositionsPage). */
+export function carryInMatches(p: Position, mode: CarryInMode): boolean {
+  return mode === "include" || p.is_carry_in === (mode === "only");
 }
 
 /**

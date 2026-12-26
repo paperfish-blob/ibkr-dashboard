@@ -171,6 +171,9 @@ class PositionsResponse(BaseModel):
     """What GET /api/positions returns."""
 
     positions: list[Position]  # most recent activity first
+    # Carry-ins in the period before the request's carry_in filter, so a
+    # page can say how many there are whichever it asked for.
+    carry_in_count: int = 0
     flex_ok: bool
     flex_error: str = ""
     flex_fetched_at: datetime | None = None

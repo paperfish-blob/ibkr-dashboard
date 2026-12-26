@@ -8,8 +8,13 @@ checked against, not derived from the code under test.
 from datetime import date
 from decimal import Decimal
 
+import pytest
+from fastapi.testclient import TestClient
+
+from ibkr_pnl import cache
 from ibkr_pnl.models import FlexResult, RealizedTrade
-from ibkr_pnl.positions import build_positions
+from ibkr_pnl.positions import build_positions, filter_carry_in
+from ibkr_pnl.server import app
 
 
 def trade(
@@ -273,3 +278,46 @@ def test_rktn_matches_the_worked_example():
     assert pos3.exit_legs[1].quantity == Decimal("138")
     assert pos3.exit_legs[1].fill_count == 5
     assert round(pos3.realized_pnl, 2) == Decimal("60.75")
+
+
+# ── Carry-in filter ──
+
+
+def carry_in_and_round_trip() -> FlexResult:
+    """One carry-in (its first trade already realizes P&L) on AAPL, one
+    ordinary round trip on MSFT."""
+    return flex(
+        trade("2026-01-05", "09:30:00", "SELL", "40", "22.00", pnl="80"),
+        trade("2026-01-06", "09:30:00", "BUY", "10", "50.00", symbol="MSFT"),
+        trade("2026-01-07", "09:30:00", "SELL", "10", "55.00", pnl="50", symbol="MSFT"),
+    )
+
+
+def test_filter_carry_in_keeps_what_the_mode_asks_for():
+    positions = build_positions(carry_in_and_round_trip())
+    assert [p.symbol for p in positions] == ["MSFT", "AAPL"]
+
+    assert filter_carry_in(positions, "include") == positions
+    assert [p.symbol for p in filter_carry_in(positions, "exclude")] == ["MSFT"]
+    assert [p.symbol for p in filter_carry_in(positions, "only")] == ["AAPL"]
+
+
+def test_api_positions_filters_carry_ins(monkeypatch: pytest.MonkeyPatch):
+    async def fake_get_period(period: str, **_):
+        return carry_in_and_round_trip(), [2026]
+
+    monkeypatch.setattr(cache, "get_period", fake_get_period)
+    client = TestClient(app)
+
+    def symbols(query: str) -> list[str]:
+        r = client.get(f"/api/positions?period=all{query}")
+        assert r.status_code == 200
+        body = r.json()
+        # Counted before the filter: the same whichever mode was asked for.
+        assert body["carry_in_count"] == 1
+        return [p["symbol"] for p in body["positions"]]
+
+    assert symbols("") == ["MSFT", "AAPL"]
+    assert symbols("&carry_in=exclude") == ["MSFT"]
+    assert symbols("&carry_in=only") == ["AAPL"]
+    assert client.get("/api/positions?carry_in=bogus").status_code == 422

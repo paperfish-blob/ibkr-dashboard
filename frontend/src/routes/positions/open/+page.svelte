@@ -33,6 +33,7 @@
   import CombinedPositionsList from "$lib/components/CombinedPositionsList.svelte";
   import { api, type CumulativePoint, type OHLCVBar, type Position } from "$lib/api";
   import { daysSince, fmtDayYear, num, parseISODay } from "$lib/format";
+  import { carryInMatches } from "$lib/positionFilters";
   import {
     positions,
     positionsLoading,
@@ -94,13 +95,13 @@
   // excluded the same as a carry-in rather than shown with a permanent
   // dash in every price column.
   const openPositions = $derived(
-    ($positions?.positions ?? []).filter((p) => p.is_open && !p.is_carry_in && p.asset_category !== "CASH"),
+    ($positions?.positions ?? []).filter((p) => p.is_open && carryInMatches(p, "exclude") && p.asset_category !== "CASH"),
   );
   const carryInExcluded = $derived(
-    ($positions?.positions ?? []).filter((p) => p.is_open && p.is_carry_in).length,
+    ($positions?.positions ?? []).filter((p) => p.is_open && carryInMatches(p, "only")).length,
   );
   const cashExcluded = $derived(
-    ($positions?.positions ?? []).filter((p) => p.is_open && !p.is_carry_in && p.asset_category === "CASH").length,
+    ($positions?.positions ?? []).filter((p) => p.is_open && carryInMatches(p, "exclude") && p.asset_category === "CASH").length,
   );
 
   // Only offer years that actually have an open position -- same rule
@@ -297,7 +298,7 @@
   //
   // Every fully closed, non-carry-in position -- the same $positions feed
   // the open rows above come from, just the opposite is_open branch.
-  const closedPositions = $derived(($positions?.positions ?? []).filter((p) => !p.is_open && !p.is_carry_in));
+  const closedPositions = $derived(($positions?.positions ?? []).filter((p) => !p.is_open && carryInMatches(p, "exclude")));
 
   // The window's boundary: the earliest still-OPEN position in the
   // selected from-year, by open_date then open_time to break a same-day

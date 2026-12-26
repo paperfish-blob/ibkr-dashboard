@@ -177,9 +177,20 @@ export function findPositionByParams(
   );
 }
 
+/**
+ * GET /api/positions' `carry_in` (positions.py CarryIn): which carry-ins --
+ * positions opened before the loaded statements, with no entry day or price
+ * -- it returns: all of them with the rest ("include"), none ("exclude"),
+ * or nothing but them ("only").
+ */
+export type CarryInMode = "include" | "exclude" | "only";
+
 export interface PositionsResponse {
-  /** Most recent activity first. */
+  /** Most recent activity first, after the request's carry_in. */
   positions: Position[];
+  /** Carry-ins in the period before carry_in filters -- the same whichever
+   *  mode was asked for. */
+  carry_in_count: number;
   flex_ok: boolean;
   flex_error: string;
   flex_fetched_at: IsoDateTime | null;
@@ -433,8 +444,8 @@ export const api = {
     get<PnLResponse>(`/api/pnl?period=${encodeURIComponent(period)}`),
   transactions: (period = "all"): Promise<TransactionsResponse> =>
     get<TransactionsResponse>(`/api/transactions?period=${encodeURIComponent(period)}`),
-  positions: (period = "all"): Promise<PositionsResponse> =>
-    get<PositionsResponse>(`/api/positions?period=${encodeURIComponent(period)}`),
+  positions: (period = "all", carryIn: CarryInMode = "include"): Promise<PositionsResponse> =>
+    get<PositionsResponse>(`/api/positions?period=${encodeURIComponent(period)}&carry_in=${carryIn}`),
   history: (): Promise<HistoryStatus> => get<HistoryStatus>("/api/history"),
   marketDataOhlcv: (symbol: string, lookbackDays = 270): Promise<MarketDataResult> =>
     get<MarketDataResult>(

@@ -17,10 +17,10 @@
   import { fmtMoney, num, toneOf } from "$lib/format";
   import { api, type OHLCVBar, type Position } from "$lib/api";
   import {
-    positions,
-    positionsLoading,
-    positionsError,
-    refreshPositions,
+    positionsPage,
+    positionsPageLoading,
+    positionsPageError,
+    refreshPositionsPage,
     period,
     setPeriod,
     posFilter,
@@ -46,6 +46,7 @@
     filterValues,
     keepDatesInPeriod,
     loadPriceChanges,
+    type CarryInMode,
   } from "$lib/positionFilters";
 
   const POLL_MS = 30_000;
@@ -61,7 +62,7 @@
 
   const earliestPositionDate = $derived.by((): string | null => {
     let min: string | null = null;
-    for (const p of $positions?.positions ?? []) {
+    for (const p of $positionsPage?.positions ?? []) {
       for (const d of [p.open_date, p.exit_date]) {
         if (d && (min === null || d < min)) min = d;
       }
@@ -208,21 +209,24 @@
   // Every position shares the account's currency in practice; a genuinely
   // multi-currency statement is flagged by the backend's currency_warning
   // elsewhere (Overview / Transactions).
-  const currency = $derived($positions?.positions[0]?.currency ?? "USD");
+  const currency = $derived($positionsPage?.positions[0]?.currency ?? "USD");
 
   const symbolCounts = $derived.by(() => {
     const m = new Map<string, number>();
-    for (const p of $positions?.positions ?? []) m.set(p.symbol, (m.get(p.symbol) ?? 0) + 1);
+    for (const p of $positionsPage?.positions ?? []) m.set(p.symbol, (m.get(p.symbol) ?? 0) + 1);
     return m;
   });
 
-  const carryInCount = $derived(($positions?.positions ?? []).filter((p) => p.is_carry_in).length);
+  // From the API, counted before its carry_in filter: all of them, whatever
+  // the page asked for.
+  const carryInCount = $derived($positionsPage?.carry_in_count ?? 0);
 
-  const categoryCounts = $derived(countCategories($positions?.positions ?? []));
+  const categoryCounts = $derived(countCategories($positionsPage?.positions ?? []));
 
   // Keyed off whichever date posGroupBy currently keys the table's day bands
   // off -- a position without that date (a still-open position under "exit",
-  // a carry-in under "entry") has no month to count toward.
+  // a carry-in under "entry") has no month to count toward. Under "entry"
+  // the API leaves the carry-ins out of the page altogether (carryInMode).
   function groupDate(p: Position): string | null {
     return $posGroupBy === "exit" ? p.exit_date : p.open_date;
   }
@@ -233,20 +237,33 @@
   // active needs this instead to land inside it right away.
   const clipDate = (d: string | null) => clipToPeriod(d, $period);
 
-  /** This page's own filters -- status, symbol, carry-in -- before the
-   *  Filters popover's (lib/positionFilters). */
+  /** Which carry-ins the page asks the API for (carry_in): only them while
+   *  Carry-in only is on; otherwise none under Entry date -- with no entry
+   *  day they'd have no day to group under, and Positions Overview's Monthly
+   *  P&L and Positions Stats' phase cards leave them out too -- and all of
+   *  them under Exit date. A year change, a switch of either, the poll and
+   *  Refresh each ask again (refreshPositionsPage). */
+  const carryInMode = $derived<CarryInMode>($posCarryInOnly ? "only" : $posGroupBy === "entry" ? "exclude" : "include");
+
+  $effect(() => {
+    void $period;
+    void refreshPositionsPage(carryInMode);
+  });
+
+  /** This page's own filters -- status, symbol -- before the Filters
+   *  popover's (lib/positionFilters). Carry-ins are already as the API
+   *  sent them (carryInMode). */
   const pagePool = $derived.by(() => {
-    const all = $positions?.positions ?? [];
+    const all = $positionsPage?.positions ?? [];
     return all.filter((p) => {
       if ($posFilter === "open" && !p.is_open) return false;
       if ($posFilter === "closed" && p.is_open) return false;
-      if ($posSymbols.length && !$posSymbols.includes(p.symbol)) return false;
-      return !$posCarryInOnly || p.is_carry_in;
+      return !$posSymbols.length || $posSymbols.includes(p.symbol);
     });
   });
   // The journal, for the Filters popover's tags section.
   void ensureJournal();
-  $effect(() => loadPriceChanges($positions?.positions ?? [], $posFilterValues.changeRules));
+  $effect(() => loadPriceChanges($positionsPage?.positions ?? [], $posFilterValues.changeRules));
   const filterOutcome = $derived(
     applyPositionFilters(pagePool, $posFilterValues, {
       dateOf: groupDate,
@@ -318,15 +335,16 @@
   async function handleRefresh() {
     refreshing = true;
     try {
-      await refreshPositions();
+      await refreshPositionsPage(carryInMode);
     } finally {
       refreshing = false;
     }
   }
 
+  // The first request is the $effect above's; the poll asks with whatever
+  // carryInMode is by then.
   onMount(() => {
-    refreshPositions();
-    const id = setInterval(() => refreshPositions(), POLL_MS);
+    const id = setInterval(() => refreshPositionsPage(carryInMode), POLL_MS);
     return () => clearInterval(id);
   });
 </script>
@@ -342,7 +360,7 @@
     {refreshing}
   >
     {#snippet right()}
-      {#if $positions}
+      {#if $positionsPage}
         <span class="total {toneOf(total)}">{fmtMoney(total, currency)}</span>
       {/if}
       <PeriodPicker />
@@ -354,9 +372,9 @@
     {/snippet}
   </PageHeader>
 
-  <AlertBar messages={[$positionsError, $positions?.flex_error]} />
+  <AlertBar messages={[$positionsPageError, $positionsPage?.flex_error]} />
 
-  {#if $positions}
+  {#if $positionsPage}
     <div class="toolbar">
       <div class="toolbar-left">
         <SymbolFilter
@@ -380,7 +398,9 @@
             class="carry-toggle"
             class:active={$posCarryInOnly}
             onclick={() => posCarryInOnly.update((v) => !v)}
-            title="Positions whose opening trade is outside the fetched date range"
+            title={$posGroupBy === "entry"
+              ? "Positions whose opening trade is outside the fetched date range -- left out under Entry date unless this is on"
+              : "Positions whose opening trade is outside the fetched date range"}
           >
             <span class="box"></span>
             Carry-in only
@@ -397,9 +417,9 @@
     </div>
   {/if}
 
-  {#if $positionsLoading && !$positions}
+  {#if $positionsPageLoading && !$positionsPage}
     <SkeletonCard height={480} rows={8} />
-  {:else if $positions}
+  {:else if $positionsPage}
     <IndexBenchmark symbol="QQQ" name="Nasdaq 100" bars={qqqBars} range={qqqRange} breadth={BREADTH_MAS} />
     <div class="gap"></div>
     <StreakFlow
@@ -419,7 +439,7 @@
       }}
     />
     <div class="gap"></div>
-    <PositionsBrowser positions={filtered} {currency} groupBy={$posGroupBy} />
+    <PositionsBrowser positions={filtered} all={$positionsPage.positions} {currency} groupBy={$posGroupBy} />
   {:else}
     <div class="panel-empty">
       Could not load positions. Check that the backend is running on port 9001.

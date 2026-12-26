@@ -91,11 +91,19 @@ async def get_transactions(period: str = PERIOD_QUERY):
 
 
 @app.get("/api/positions", response_model=PositionsResponse)
-async def get_positions(period: str = PERIOD_QUERY):
+async def get_positions(
+    period: str = PERIOD_QUERY,
+    carry_in: posmod.CarryIn = Query(
+        "include",
+        description='Carry-ins (opened before the loaded statements): "include" (the default), "exclude" or "only"',
+    ),
+):
     """Trades reconstructed into round-trip positions -- see positions.py."""
     flex_result, years = await cache.get_period(period)
+    built = posmod.build_positions(flex_result)
     return PositionsResponse(
-        positions=posmod.build_positions(flex_result),
+        positions=posmod.filter_carry_in(built, carry_in),
+        carry_in_count=sum(p.is_carry_in for p in built),
         flex_ok=flex_result.ok,
         flex_error=flex_result.error,
         flex_fetched_at=flex_result.fetched_at,

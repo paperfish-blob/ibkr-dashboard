@@ -323,6 +323,27 @@ positions whose note says both.
 - The side panel's ↑ ↓ step through the matches only.
 - Esc empties the box. The search isn't saved, so it starts empty each visit.
 
+## Carry-ins
+
+A carry-in is a position opened before the loaded statements start: its
+first trade already closes something, so its entry day and price are
+unknown. The Positions table marks it **Carry-in**.
+
+- `GET /api/positions?period=…&carry_in=include|exclude|only` filters them
+  on the server: `include` (the default) keeps every position, `exclude`
+  drops the carry-ins, `only` keeps nothing else. `carry_in_count` in the
+  answer is how many there are before that filter, whichever was asked for.
+- The Positions page asks the API for its carry-ins. With **Carry-in only**
+  on it asks for `only`. Otherwise, under **Group by: Entry date** it asks
+  for `exclude`, as Positions Overview's Monthly P&L and the Positions Stats
+  phase cards leave them out, so the three add up to the same total; under
+  Exit date it asks for `include`. Switching either, changing the year, the
+  poll and Refresh each ask again. The button's count is `carry_in_count`.
+- The other positions pages share one `include` answer and hide carry-ins
+  themselves where they need to (`carryInMatches` in
+  `frontend/src/lib/positionFilters.ts`). Open Positions leaves them out and
+  says how many.
+
 ## Positions Stats
 
 **Positions Stats** in the nav shows statistics over your closed positions.
