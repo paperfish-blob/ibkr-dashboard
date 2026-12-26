@@ -400,19 +400,34 @@ export const statsSymbols = persisted<string[]>("ibkr.posStats.symbols", []);
 export type StatsUnit = "r" | "pct";
 export const statsUnit = persisted<StatsUnit>("ibkr.posStats.unit", "r");
 /** Which QQQ market phase the Positions Stats phase card groups each
- *  position by: as it looked on the day it was opened (worked out from the
- *  closes up to then), or as today's chart draws that day, with hindsight
- *  (lib/qqqAtEntry). */
+ *  position by: as it looked on its day -- bought or sold, by statsGroupBy
+ *  -- worked out from the closes up to then, or as today's chart draws that
+ *  day, with hindsight (lib/qqqAtEntry). */
 export type StatsPhaseView = "then" | "drawn";
 export const statsPhaseView = persisted<StatsPhaseView>("ibkr.posStats.phaseView", "then");
 
 export type PosGroupBy = "exit" | "entry";
 
-/** Which date the Positions table's day bands key off. "exit" matches money
- *  actually realized that day (same as Overview); "entry" groups by when a
- *  position was opened, so it shows how a day's opens eventually turned out
- *  even if some took days to close. */
-export const posGroupBy = persisted<PosGroupBy>("ibkr.pos.groupBy", "exit");
+// A new key, so a choice saved while Exit date was the default doesn't
+// outlast the switch to Entry date: every browser starts on Entry date
+// once, then keeps whatever is picked. The old key is cleared.
+if (browser) {
+  try {
+    localStorage.removeItem("ibkr.pos.groupBy");
+  } catch {
+    // Private mode -- nothing was saved anyway.
+  }
+}
+/** Which date the Positions table's day bands key off, shared with
+ *  Positions Overview. "entry" (the default) groups by when a position was
+ *  opened, so it shows how a day's opens eventually turned out even if some
+ *  took days to close; "exit" matches money actually realized that day. */
+export const posGroupBy = persisted<PosGroupBy>("ibkr.pos.groupBy2", "entry");
+/** The Positions Stats page's own Group by -- kept apart from the Positions
+ *  page's, and by entry date unless switched: the day each position's QQQ
+ *  phase is read on and its month on the phase chart, the date the Filters
+ *  popover's range keys off, and the table's day bands. */
+export const statsGroupBy = persisted<PosGroupBy>("ibkr.posStats.groupBy", "entry");
 
 /** The position side panel's width in px, or "full" for the whole window --
  *  set by dragging its left edge or its Narrow / Wide / Full buttons, and

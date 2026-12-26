@@ -73,9 +73,8 @@
     // history that starting scoped to what's actually still in progress
     // reads better than starting on everything at once.
     setPeriod(String(new Date().getFullYear()));
-    // Entry date, not exit -- unlike the Positions page (which defaults to
-    // exit, matching money actually realized that day), this page's own
-    // chart/table already reads better bucketed by when a position was
+    // Entry date, the default it shares with the Positions page: this
+    // page's own chart/table reads better bucketed by when a position was
     // opened, so that's the view arriving here should always start on.
     posGroupBy.set("entry");
     monthlyPnlView.set("charts");

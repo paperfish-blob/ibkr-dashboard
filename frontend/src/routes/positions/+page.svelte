@@ -131,7 +131,7 @@
     posFilter.set("all");
     posSymbols.set([]);
     posCarryInOnly.set(false);
-    posGroupBy.set("exit");
+    posGroupBy.set("entry");
     posStreakIncludePartial.set(true);
     clearFilters(posFilters);
   }
@@ -181,7 +181,7 @@
     if ($posFilter !== "all") parts.push(`filter=${$posFilter}`);
     if ($posSymbols.length > 0) parts.push(`symbols=${$posSymbols.join(",")}`);
     if ($posCarryInOnly) parts.push("carryIn=1");
-    if ($posGroupBy !== "exit") parts.push(`groupBy=${$posGroupBy}`);
+    if ($posGroupBy !== "entry") parts.push(`groupBy=${$posGroupBy}`);
     if (!$posStreakIncludePartial) parts.push("partials=0");
     parts.push(...filterParams($posFilterValues));
 
@@ -200,8 +200,8 @@
   ];
 
   const GROUP_BY = [
-    { label: "Exit date", value: "exit" },
     { label: "Entry date", value: "entry" },
+    { label: "Exit date", value: "exit" },
   ];
 
   // Every position shares the account's currency in practice; a genuinely

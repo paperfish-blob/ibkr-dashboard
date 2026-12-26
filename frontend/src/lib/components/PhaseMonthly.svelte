@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import type { Position as ModPosition } from "$lib/api";
   import type { QqqAtEntry } from "$lib/qqqAtEntry";
-  import type { StatsPhaseView } from "$lib/stores";
+  import type { PosGroupBy, StatsPhaseView } from "$lib/stores";
 
   /** A month of one phase picked in the chart: `phase` null for all
    *  phases; `month` as "2026-06". */
@@ -10,23 +10,36 @@
     month: string;
   }
 
-  /** The QQQ market phase a position was opened in, as `view` sees it: the
-   *  phase's key, null on a day before MA 200 exists, undefined when the
-   *  entry day isn't known (a carry-in) or QQQ has no close for it. */
-  export function phaseKeyOf(p: ModPosition, view: StatsPhaseView, q: QqqAtEntry): string | null | undefined {
-    if (!p.open_date) return undefined;
-    const on = view === "then" ? q.phaseThen(p.open_date) : q.phaseDrawn(p.open_date);
+  /** The day a position counts on, by the page's Group by: the day it was
+   *  bought, or the day it was sold. */
+  export const dayOf = (p: ModPosition, groupBy: PosGroupBy): string | null =>
+    groupBy === "entry" ? p.open_date : p.exit_date;
+
+  /** The QQQ market phase on a position's day (dayOf), as `view` sees it:
+   *  the phase's key, null on a day before MA 200 exists, undefined when the
+   *  day isn't known (a carry-in has no entry day) or QQQ has no close for
+   *  it. */
+  export function phaseKeyOf(
+    p: ModPosition,
+    view: StatsPhaseView,
+    groupBy: PosGroupBy,
+    q: QqqAtEntry,
+  ): string | null | undefined {
+    const day = dayOf(p, groupBy);
+    if (!day) return undefined;
+    const on = view === "then" ? q.phaseThen(day) : q.phaseDrawn(day);
     return on === undefined ? undefined : (on.zone?.key ?? null);
   }
 
-  /** The month a position counts in: the month it was sold, as on Monthly
-   *  P&L. */
-  export const monthOf = (p: ModPosition): string | undefined => p.exit_date?.slice(0, 7);
+  /** The month a position counts in, by the page's Group by: the month it
+   *  was bought, or the month it was sold, as on Monthly P&L. */
+  export const monthOf = (p: ModPosition, groupBy: PosGroupBy): string | undefined =>
+    dayOf(p, groupBy)?.slice(0, 7);
 
   /** Whether a position is in a pick. */
-  export function inPick(p: ModPosition, pick: PhasePick, view: StatsPhaseView, q: QqqAtEntry): boolean {
-    if (monthOf(p) !== pick.month) return false;
-    const key = phaseKeyOf(p, view, q);
+  export function inPick(p: ModPosition, pick: PhasePick, view: StatsPhaseView, groupBy: PosGroupBy, q: QqqAtEntry): boolean {
+    if (monthOf(p, groupBy) !== pick.month) return false;
+    const key = phaseKeyOf(p, view, groupBy, q);
     return key !== undefined && key !== null && (pick.phase === null || key === pick.phase);
   }
 
@@ -40,14 +53,15 @@
 <script lang="ts">
   /**
    * Win rate, Realized P&L and positions for each QQQ market phase, month by
-   * month: a card per phase the positions were opened in (plus All phases)
+   * month: a card per phase (plus All phases)
    * with its totals, and under them the picked phase's months as P&L bars,
    * with positions and win rate under each month.
    *
-   * The phase is QQQ's on the day each position was opened (lib/qqqAtEntry),
-   * either as it looked then or as today's chart draws that day (`view`);
-   * the month is the one it was sold in. Positions with no phase -- a
-   * carry-in, or a day before QQQ's MA 200 -- are left out and counted.
+   * The day is the one each position was bought or sold on, by the page's
+   * Group by (`groupBy`): the phase is QQQ's that day (lib/qqqAtEntry),
+   * either as it looked then or as today's chart draws it (`view`), and the
+   * month is that day's. Positions with no phase -- a carry-in under Entry
+   * date, or a day before QQQ's MA 200 -- are left out and counted.
    * Clicking a month picks it (onSelect); clicking it again lets go.
    */
   import SegToggle from "./SegToggle.svelte";
@@ -61,17 +75,20 @@
     positions: ModPosition[];
     view: StatsPhaseView;
     onView?: (view: StatsPhaseView) => void;
+    /** Which month each position counts in: bought (entry) or sold (exit). */
+    groupBy: PosGroupBy;
     currency?: string;
     selected?: PhasePick | null;
     onSelect?: (pick: PhasePick | null) => void;
   }
-  let { positions, view, onView, currency = "USD", selected = null, onSelect }: Props = $props();
+  let { positions, view, onView, groupBy, currency = "USD", selected = null, onSelect }: Props = $props();
+  const monthWord = $derived(groupBy === "entry" ? "bought" : "sold");
 
   const VIEWS = [
     { value: "then", label: "On the day" },
     { value: "drawn", label: "As drawn today" },
   ];
-  const VIEW_WORDS: Record<StatsPhaseView, string> = { then: "on the day you bought", drawn: "as drawn today" };
+  const viewWords = $derived<Record<StatsPhaseView, string>>({ then: `on the day you ${monthWord}`, drawn: "as drawn today" });
 
   interface Row {
     p: ModPosition;
@@ -84,8 +101,8 @@
     if (!q.ok) return [];
     const out: Row[] = [];
     for (const p of positions) {
-      const key = phaseKeyOf(p, view, q);
-      const month = monthOf(p);
+      const key = phaseKeyOf(p, view, groupBy, q);
+      const month = monthOf(p, groupBy);
       if (key && month) out.push({ p, key, month, pnl: num(p.realized_pnl) });
     }
     return out;
@@ -97,15 +114,15 @@
     if (!q.ok) return 0;
     let n = 0;
     for (const p of positions) {
-      const a = phaseKeyOf(p, "then", q);
-      const b = phaseKeyOf(p, "drawn", q);
+      const a = phaseKeyOf(p, "then", groupBy, q);
+      const b = phaseKeyOf(p, "drawn", groupBy, q);
       if (a && b && a !== b) n++;
     }
     return n;
   });
 
-  // Every month from the first sale to the last, empty ones too -- but a
-  // run of GAP_MIN or more months with no sale at all folds away, marked on
+  // Every month from the first to the last, empty ones too -- but a run of
+  // GAP_MIN or more months with nothing bought (or sold) folds away, marked on
   // the month after it (gapBefore), so years without trading don't fill
   // the chart.
   const GAP_MIN = 3;
@@ -129,12 +146,12 @@
     return out;
   });
   const months = $derived.by(() => {
-    const sold = new Set(rows.map((r) => r.month));
+    const used = new Set(rows.map((r) => r.month));
     const out: string[] = [];
     const gaps = new Map<string, number>();
     let run: string[] = [];
     for (const month of allMonths) {
-      if (!sold.has(month)) {
+      if (!used.has(month)) {
         run.push(month);
         continue;
       }
@@ -146,7 +163,7 @@
     return { list: out, gapBefore: gaps };
   });
 
-  // The phases the positions were opened in, in the background's order.
+  // The phases the positions were bought (or sold) in, in the background's order.
   const phases = $derived(MARKET_PHASES.zones.filter((z) => rows.some((r) => r.key === z.key)));
 
   interface Tally {
@@ -229,7 +246,7 @@
       <div class="eyebrow">By QQQ market phase · per month</div>
       <div class="title">Win rate, Realized P&amp;L and positions in each market phase</div>
       <div class="caption">
-        The QQQ market phase on the day you bought, by the month you sold. Pick a card to see that phase month by
+        The QQQ market phase on the day you {monthWord}, by the month you {monthWord}. Pick a card to see that phase month by
         month.
       </div>
     </div>
@@ -239,7 +256,7 @@
         <span class="info" tabindex="0" role="button" aria-label="About the two views">
           ⓘ
           <span class="info-box" role="tooltip">
-            <b>On the day</b>: the phase worked out only from QQQ's closes up to the day you bought, what you could have
+            <b>On the day</b>: the phase worked out only from QQQ's closes up to the day you {monthWord}, what you could have
             seen then.<br /><br />
             <b>As drawn today</b>: the phase today's chart shows for that day, with hindsight. A sideways stretch is
             only known after 30 days and an uptrend only becomes a pullback once QQQ is 8% off its top, so the two
@@ -248,7 +265,7 @@
         </span>
       </div>
       {#if rows.length}
-        <div class="counts"><b>{rows.length}</b> closed positions · the month you sold</div>
+        <div class="counts"><b>{rows.length}</b> closed positions · the month you {monthWord}</div>
         <div class="hint">Hover a month for its numbers, click it to list its positions</div>
       {/if}
     </div>
@@ -313,7 +330,7 @@
           <span class="row-k"></span>
           {#each perMonth as m, i (m.month)}
             {@const skipped = months.gapBefore.get(m.month)}
-            <span class="month" class:gap={!!skipped} title={skipped ? `${skipped} months with nothing sold before it` : undefined}>
+            <span class="month" class:gap={!!skipped} title={skipped ? `${skipped} months with nothing ${monthWord} before it` : undefined}>
               {shortMonth(m.month)}
               {#if i === 0 || skipped || m.month.endsWith("-01")}<small>{m.month.slice(0, 4)}</small>{/if}
               {#if skipped}<small class="skip">{skipped} mo. none before</small>{/if}
@@ -336,8 +353,8 @@
       {#if leftOut > 0}
         <div class="note">
           {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: no QQQ phase on the day
-          {leftOut === 1 ? "it was" : "they were"} opened (opened before the loaded statements, or before QQQ has 200 days
-          of prices).
+          {leftOut === 1 ? "it was" : "they were"} {monthWord} ({#if groupBy === "entry"}opened before the loaded statements, or
+          {/if}before QQQ has 200 days of prices).
         </div>
       {/if}
     {/if}
@@ -346,7 +363,7 @@
   {#if tip && tipMonth}
     <div class="tip" role="tooltip" style:left="{tip.left}px" style:bottom="{tip.bottom}px" style:width="{TIP_W}px">
       <div class="t-head">{fmtMonthLong(tipMonth.month)} · {phaseName}</div>
-      <div class="t-sub">Phase {VIEW_WORDS[view]}</div>
+      <div class="t-sub">Phase {viewWords[view]}</div>
       <div class="t-row"><span>Positions</span><b>{tipMonth.n}</b></div>
       <div class="t-row"><span>Won · lost</span><b>{tipMonth.wins} · {tipMonth.n - tipMonth.wins}</b></div>
       <div class="t-row"><span>Win rate</span><b>{rate(tipMonth).toFixed(0)}%</b></div>
@@ -632,7 +649,7 @@
     font-weight: var(--weight-medium);
     color: var(--dim-45);
   }
-  /* Months with nothing sold were folded away before this one. */
+  /* Months with nothing bought (or sold) were folded away before this one. */
   .gap {
     border-left: 1.5px dashed var(--border-18);
   }

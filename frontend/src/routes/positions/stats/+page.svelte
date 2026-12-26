@@ -8,8 +8,12 @@
    * loss of the positions shown, so the average win lands on the Avg R:R
    * -- or, by the card's switch (statsUnit), as a % of what it cost.
    * Under it, PhaseMonthly: win rate, P&L and positions per month for each
-   * QQQ market phase the positions were opened in, the phase either as it
-   * looked on the day or as drawn today (statsPhaseView).
+   * QQQ market phase, the phase either as it looked on the day or as drawn
+   * today (statsPhaseView).
+   * Group by (statsGroupBy, the page's own, by entry date unless switched)
+   * picks the day that counts: the one each position's phase is read on,
+   * its month on the phase chart, the Filters popover's date range and the
+   * table's day bands.
    * Clicking a bar in either lists its positions in the shared Positions
    * table; picking one lets go of the other.
    */
@@ -24,6 +28,7 @@
   import SymbolFilter from "$lib/components/SymbolFilter.svelte";
   import AdvancedFilters from "$lib/components/AdvancedFilters.svelte";
   import FilterChips from "$lib/components/FilterChips.svelte";
+  import SegToggle from "$lib/components/SegToggle.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
   import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
@@ -44,6 +49,8 @@
     statsSymbols,
     statsUnit,
     statsPhaseView,
+    statsGroupBy,
+    type PosGroupBy,
     type StatsUnit,
   } from "$lib/stores";
   import {
@@ -60,6 +67,10 @@
   } from "$lib/positionFilters";
 
   const POLL_MS = 30_000;
+  const GROUP_BY = [
+    { label: "Entry date", value: "entry" },
+    { label: "Exit date", value: "exit" },
+  ];
   let refreshing = $state(false);
 
   // The nav link carries reset=1 to land on a clean view, as the other
@@ -107,7 +118,7 @@
   $effect(() => loadPriceChanges(poolPositions, $values.changeRules));
   const outcome = $derived(
     applyPositionFilters(poolPositions, $values, {
-      dateOf: (p) => p.exit_date,
+      dateOf: (p) => ($statsGroupBy === "entry" ? p.open_date : p.exit_date),
       breadth: $breadthLookups,
       changes: $priceChanges,
       journal: $journal,
@@ -141,7 +152,7 @@
   const selected = $derived.by(() => {
     if (phasePick) {
       const pick = phasePick;
-      return shown.filter((p) => inPick(p, pick, $statsPhaseView, $qqqAtEntry));
+      return shown.filter((p) => inPick(p, pick, $statsPhaseView, $statsGroupBy, $qqqAtEntry));
     }
     return selectedBin === null
       ? []
@@ -161,6 +172,12 @@
     statsUnit.set(unit);
     // The bars are different ones in the other unit.
     selectedBin = null;
+  }
+  function setGroupBy(v: string) {
+    if (v === $statsGroupBy) return;
+    statsGroupBy.set(v as PosGroupBy);
+    // A picked month is a different set of positions by the other date.
+    phasePick = null;
   }
   const selectedPnl = $derived(selected.reduce((sum, p) => sum + num(p.realized_pnl), 0));
 
@@ -206,6 +223,8 @@
           categories={categoryCounts(poolPositions)}
           matchCount={shown.length}
         />
+        <span class="group-label">Group by</span>
+        <SegToggle options={GROUP_BY} active={$statsGroupBy} onChange={setGroupBy} />
       </div>
     </div>
 
@@ -233,6 +252,7 @@
       positions={shown}
       view={$statsPhaseView}
       onView={(v) => statsPhaseView.set(v)}
+      groupBy={$statsGroupBy}
       {currency}
       selected={phasePick}
       onSelect={selectPhase}
@@ -250,7 +270,7 @@
           <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
         </span>
       </div>
-      <PositionsBrowser positions={selected} {currency} groupBy="exit" showReturn {oneR} />
+      <PositionsBrowser positions={selected} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
     {:else if selectedBin !== null}
       <div class="picked">
         <span class="chip" class:dn={binIsLoss(selectedBin, $statsUnit)}>
@@ -262,7 +282,7 @@
           <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
         </span>
       </div>
-      <PositionsBrowser positions={selected} {currency} groupBy="exit" showReturn {oneR} />
+      <PositionsBrowser positions={selected} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
     {:else}
       <div class="pick-hint">
         Click a bar in either chart to list its positions here, in the same table as the Positions page: day rows, search, and the side
@@ -294,6 +314,13 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .group-label {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--dim-45);
   }
   .picked {
     display: flex;

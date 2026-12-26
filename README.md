@@ -355,7 +355,7 @@ and cash conversions aren't counted.
   Positions page, with **Return** (% of cost) and **R** columns added. Click
   the bar again, or × on its chip, to let go.
 - The year switch, the symbol pills and the **Filters** popover work as on
-  the Positions page, with the date range on the exit date. This page keeps
+  the Positions page, with the date range on the **Group by** date. This page keeps
   its own filters, so setting one here doesn't change Positions. With a
   filter on, the bars keep the unfiltered scale and a dashed outline shows
   each bar's size before filtering, measured with the same 1R.
@@ -364,17 +364,21 @@ and cash conversions aren't counted.
 
 Under the histogram, **Win rate, Realized P&L and positions in each market
 phase** groups the same positions (same year, symbols and filters) by QQQ's
-[market phase](#market-phases) on the day each was opened, and by the month
-it was sold, as on Monthly P&L.
+[market phase](#market-phases) on one day of each, and by that day's month.
+**Group by** in the toolbar picks the day: **Entry date** (the default), the
+day it was bought, or **Exit date**, the day it was sold. It's this page's
+own, so switching it doesn't change Positions or Positions Overview, and it
+also sets the date the Filters range checks and the days the table below
+groups by.
 
-- A card per phase the positions were opened in, plus **All phases**, shows
+- A card per phase, plus **All phases**, shows
   its Realized P&L, positions and win rate (positions with P&L above $0, out
   of all). Click a card to chart that phase month by month: a P&L bar per
   month, with its positions and win rate under it. Every phase is drawn on
   the same dollar scale, so picking a card shows its months against the
   others.
 - The **QQQ phase** switch picks which phase: **On the day** (the default),
-  worked out only from QQQ's closes up to the entry day, what you could have
+  worked out only from QQQ's closes up to that day, what you could have
   seen then; or **As drawn today**, the phase today's chart shows for that
   day, with hindsight. The page remembers it. Phases are redrawn as the
   market moves (a sideways stretch is only known after 30 days), so the two
@@ -382,11 +386,12 @@ it was sold, as on Monthly P&L.
 - Hover a month for its positions, won · lost, win rate, P&L and P&L per
   position. Click it to list those positions below, in the same table a
   histogram bar fills; picking one lets go of the other.
-- Months with nothing sold show "none"; a run of 3 or more such months folds
+- Months with nothing bought (or sold) show "none"; a run of 3 or more such months folds
   away, marked by a dashed line and "N mo. none before" on the next month.
   With many months the chart scrolls sideways and starts at the newest.
-- A position with no phase on its entry day (a carry-in, or a day before
-  QQQ has 200 days of prices) is left out, with a line saying how many.
+- A position with no phase on its day (a carry-in under Entry date, or a
+  day before QQQ has 200 days of prices) is left out, with a line saying how
+  many.
 
 ## Market breadth (ABV/50, ABV/200)
 
