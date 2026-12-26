@@ -23,6 +23,7 @@
   import AdvancedFilters from "$lib/components/AdvancedFilters.svelte";
   import FilterChips from "$lib/components/FilterChips.svelte";
   import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
+  import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { priceChanges } from "$lib/priceChange";
   import {
     applyPositionFilters,
@@ -282,6 +283,7 @@
       breadth: $breadthLookups,
       changes: $priceChanges,
       journal: $journal,
+      qqq: $qqqAtEntry,
     }),
   );
   /** The card's positions once a filter is set, or null while none is. */
@@ -425,7 +427,7 @@
         {#snippet banner({ flips })}
           {#if inRangePositions}
             <FilterChips
-              chips={filterChips(overviewFilters, $cardFilterValues, $breadthLookups.ok, $journal?.groups)}
+              chips={filterChips(overviewFilters, $cardFilterValues, $breadthLookups.ok, $journal?.groups, $qqqAtEntry.ok)}
               matched={inRangePositions.length}
               total={cardPool.length}
               {flips}

@@ -4,6 +4,8 @@ import { num } from "$lib/format";
 import type { BreadthLookups } from "$lib/breadth";
 import type { PositionFilterControls } from "$lib/components/AdvancedFilters.svelte";
 import { changeKey, ensurePriceChanges, type PriceChanges } from "$lib/priceChange";
+import { MARKET_PHASES } from "$lib/chartBackgrounds";
+import { phaseKeyOf, type QqqAtEntry } from "$lib/qqqAtEntry";
 import {
   ANY_BREADTH,
   ANY_PNL,
@@ -29,6 +31,7 @@ import {
   UNTAGGED,
   type BreadthRange,
   type ChangeRule,
+  type PhaseView,
   type PnlFilter,
   type PositionFilterStores,
   type PosSide,
@@ -36,7 +39,8 @@ import {
 
 /**
  * The Filters popover's filters -- date range, side, asset category,
- * realized P&L, journal tags, breadth at entry, price change before entry -- worked out once for every
+ * realized P&L, journal tags, breadth at entry, price change before entry,
+ * QQQ market phase at entry -- worked out once for every
  * page that has the popover (Positions, Positions Overview's Monthly P&L
  * card). Each page keeps its own stores (posFilters, overviewFilters) and
  * filters its own pool; everything here is shared.
@@ -55,6 +59,9 @@ export interface PositionFilterValues {
   changeRules: ChangeRule[];
   pnl: PnlFilter;
   journalTags: string[];
+  /** Picked QQQ market phases (zone keys); empty for any. */
+  phases: string[];
+  phaseView: PhaseView;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -63,8 +70,22 @@ const SIDES: PosSide[] = ["all", "long", "short"];
 /** The stores' values, made safe -- they're JSON from localStorage. */
 export function filterValues(s: PositionFilterStores): Readable<PositionFilterValues> {
   return derived(
-    [s.dateFrom, s.dateTo, s.side, s.assetCategories, s.abv50, s.abv200, s.abv50Not, s.abv200Not, s.changeRules, s.pnl, s.journalTags],
-    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules, pnl, tags]) => ({
+    [
+      s.dateFrom,
+      s.dateTo,
+      s.side,
+      s.assetCategories,
+      s.abv50,
+      s.abv200,
+      s.abv50Not,
+      s.abv200Not,
+      s.changeRules,
+      s.pnl,
+      s.journalTags,
+      s.phases,
+      s.phaseView,
+    ],
+    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules, pnl, tags, phases, phaseView]) => ({
       dateFrom: typeof dateFrom === "string" && DATE.test(dateFrom) ? dateFrom : null,
       dateTo: typeof dateTo === "string" && DATE.test(dateTo) ? dateTo : null,
       side: SIDES.includes(side) ? side : "all",
@@ -76,8 +97,16 @@ export function filterValues(s: PositionFilterStores): Readable<PositionFilterVa
       changeRules: changeRules(rules),
       pnl: pnlFilter(pnl),
       journalTags: journalTags(tags),
+      phases: phaseKeys(phases),
+      phaseView: (phaseView === "drawn" ? "drawn" : "then") as PhaseView,
     }),
   );
+}
+
+const PHASE_KEYS = new Set(MARKET_PHASES.zones.map((z) => z.key));
+/** A stored phase pick, made safe: known phase keys only. */
+function phaseKeys(raw: unknown): string[] {
+  return Array.isArray(raw) ? [...new Set(raw.filter((k): k is string => typeof k === "string" && PHASE_KEYS.has(k)))] : [];
 }
 
 /** The picked tags the journal still has (or [UNTAGGED]) -- a pick kept in
@@ -110,12 +139,14 @@ export function clearFilters(s: PositionFilterStores): void {
   s.changeRules.set([]);
   s.pnl.set(ANY_PNL);
   s.journalTags.set([]);
+  s.phases.set([]);
 }
 
 // ── Page links ────────────────────────────────────────────────────────────
 
 /** The set filters as link parameters ("side=long", "abv50=!20-40",
- *  "chg=63:gte:30,5:lt:5" ...), read back by applyFilterParams. */
+ *  "chg=63:gte:30,5:lt:5", "phase=up,sideways&phaseView=drawn" ...), read
+ *  back by applyFilterParams. */
 export function filterParams(v: PositionFilterValues): string[] {
   const parts: string[] = [];
   if (v.dateFrom) parts.push(`dateFrom=${v.dateFrom}`);
@@ -128,6 +159,10 @@ export function filterParams(v: PositionFilterValues): string[] {
   if (!isAnyBreadth(v.abv200)) parts.push(`abv200=${breadthParam(v.abv200, v.abv200Not)}`);
   const chg = changeParam(v.changeRules);
   if (chg) parts.push(`chg=${chg}`);
+  if (v.phases.length) {
+    parts.push(`phase=${v.phases.join(",")}`);
+    if (v.phaseView !== "then") parts.push(`phaseView=${v.phaseView}`);
+  }
   return parts;
 }
 
@@ -151,6 +186,11 @@ export function applyFilterParams(qs: URLSearchParams, s: PositionFilterStores):
   }
   const chg = parseChangeParam(qs.get("chg"));
   if (chg.length) s.changeRules.set(chg);
+  const phases = phaseKeys(qs.get("phase")?.split(",") ?? []);
+  if (phases.length) {
+    s.phases.set(phases);
+    s.phaseView.set(qs.get("phaseView") === "drawn" ? "drawn" : "then");
+  }
 }
 
 // ── Dates and the selected year ───────────────────────────────────────────
@@ -209,6 +249,8 @@ export interface FilterContext {
   changes: PriceChanges;
   /** Null until it loads -- the tag filter waits for it, like breadth. */
   journal: JournalResponse | null;
+  /** QQQ on the entry day, for the phase filter -- it waits for it too. */
+  qqq: QqqAtEntry;
 }
 
 export interface FilterOutcome {
@@ -233,6 +275,10 @@ export interface FilterOutcome {
    *  how many carry each tag, and how many carry none. Null until the
    *  journal loads. */
   journal: { groups: JournalGroup[]; counts: Map<string, number>; untagged: number } | null;
+  /** For the phase section, over the positions the other filters keep:
+   *  how many were bought in each phase, as the filter's view sees it.
+   *  Null until QQQ loads. */
+  phaseCounts: Map<string, number> | null;
 }
 
 /**
@@ -243,7 +289,7 @@ export interface FilterOutcome {
  * any rule that's set.
  */
 export function applyPositionFilters(pool: Position[], v: PositionFilterValues, ctx: FilterContext): FilterOutcome {
-  const { dateOf, breadth, changes, journal } = ctx;
+  const { dateOf, breadth, changes, journal, qqq } = ctx;
   const dated = v.dateFrom || v.dateTo;
   const basic = pool.filter((p) => {
     if (dated) {
@@ -266,6 +312,12 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
   const tagPass = entryTags.map(
     (tags) => !tagsOn || (untaggedOnly ? tags.length === 0 : tags.some((t) => picked.includes(t))),
   );
+
+  // QQQ market phase at entry: any of the picked phases. A position with
+  // none (a carry-in, a day before MA 200) fails once one is picked.
+  const phaseOn = qqq.ok && v.phases.length > 0;
+  const entryPhase = qqq.ok ? basic.map((p) => phaseKeyOf(p, v.phaseView, qqq)) : [];
+  const phasePass = basic.map((_, i) => !phaseOn || (!!entryPhase[i] && v.phases.includes(entryPhase[i]!)));
 
   const breadthOn = breadth.ok && !(isAnyBreadth(v.abv50) && isAnyBreadth(v.abv200));
   const breadthAll = breadth.ok
@@ -291,11 +343,12 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
   const pnl = realized.map((r) => r ?? 0);
   // Each section's bars show what the others keep: P&L's skip the P&L
   // filter, breadth's the breadth filter, each rule's that rule, and the
-  // tag counts the tag filter.
-  const forBreadth = (_: unknown, i: number) => pnlPass[i] && tagPass[i] && rulesHold(i);
+  // tag and phase counts their own filter.
+  const forBreadth = (_: unknown, i: number) => pnlPass[i] && tagPass[i] && phasePass[i] && rulesHold(i);
   const forRule = (k: number) => (_: unknown, i: number) =>
-    pnlPass[i] && tagPass[i] && breadthPass[i] && rulesHold(i, k);
-  const forTags = (i: number) => pnlPass[i] && breadthPass[i] && rulesHold(i);
+    pnlPass[i] && tagPass[i] && phasePass[i] && breadthPass[i] && rulesHold(i, k);
+  const forTags = (i: number) => pnlPass[i] && phasePass[i] && breadthPass[i] && rulesHold(i);
+  const forPhase = (i: number) => pnlPass[i] && tagPass[i] && breadthPass[i] && rulesHold(i);
   const counts = new Map<string, number>();
   let untagged = 0;
   entryTags.forEach((tags, i) => {
@@ -303,23 +356,29 @@ export function applyPositionFilters(pool: Position[], v: PositionFilterValues, 
     if (!tags.length) untagged += 1;
     for (const t of tags) counts.set(t, (counts.get(t) ?? 0) + 1);
   });
+  const phaseCounts = new Map<string, number>();
+  entryPhase.forEach((k, i) => {
+    if (k && forPhase(i)) phaseCounts.set(k, (phaseCounts.get(k) ?? 0) + 1);
+  });
 
   return {
-    filtered: basic.filter((_, i) => pnlPass[i] && tagPass[i] && breadthPass[i] && rulesHold(i)),
+    filtered: basic.filter((_, i) => pnlPass[i] && tagPass[i] && phasePass[i] && breadthPass[i] && rulesHold(i)),
     active:
       !!dated ||
       v.side !== "all" ||
       v.assetCategories.length > 0 ||
       !isAnyPnl(v.pnl) ||
       tagsOn ||
+      phaseOn ||
       breadthOn ||
       rules.some(isChangeRuleOn),
     breadthValues: breadthAll.filter(forBreadth),
     breadthPnl: breadth.ok ? pnl.filter(forBreadth) : [],
     changeValues: rules.map((_, k) => changeAll.filter(forRule(k)).map((vs) => vs[k])),
     changePnl: rules.map((_, k) => pnl.filter(forRule(k))),
-    pnlValues: realized.filter((_, i) => tagPass[i] && breadthPass[i] && rulesHold(i)),
+    pnlValues: realized.filter((_, i) => tagPass[i] && phasePass[i] && breadthPass[i] && rulesHold(i)),
     journal: journal ? { groups: journal.groups, counts, untagged } : null,
+    phaseCounts: qqq.ok ? phaseCounts : null,
   };
 }
 
@@ -350,6 +409,15 @@ export function filterControls(
           ...out.journal,
           value: knownTags(v.journalTags, out.journal.groups),
           onChange: (next) => s.journalTags.set(journalTags(next)),
+        }
+      : undefined,
+    phase: out.phaseCounts
+      ? {
+          value: v.phases,
+          view: v.phaseView,
+          counts: out.phaseCounts,
+          onChange: (next) => s.phases.set(phaseKeys(next)),
+          onViewChange: (view) => s.phaseView.set(view),
         }
       : undefined,
     breadth: opts.breadthOk
@@ -389,13 +457,21 @@ export function describeJournalTags(ids: string[], groups: JournalGroup[] | unde
   return ids.map((id) => names.get(id) ?? id).join(" or ");
 }
 
+/** The chip for a phase pick: "Phase: Uptrend or Sideways · on the day". */
+export function describePhases(keys: string[], view: PhaseView): string {
+  const names = keys.map((k) => MARKET_PHASES.zones.find((z) => z.key === k)?.label ?? k);
+  return `Phase: ${names.join(" or ")} · ${view === "then" ? "on the day" : "as drawn today"}`;
+}
+
 /** One removable chip per set filter, each price-change rule its own.
- *  `groups` names the journal tags (ids until the journal loads). */
+ *  `groups` names the journal tags (ids until the journal loads); the
+ *  phase chip shows once QQQ has loaded (`qqqOk`), when it filters. */
 export function filterChips(
   s: PositionFilterStores,
   v: PositionFilterValues,
   breadthOk: boolean,
   groups?: JournalGroup[],
+  qqqOk = false,
 ): FilterChip[] {
   const chips: FilterChip[] = [];
   if (v.dateFrom || v.dateTo) {
@@ -416,6 +492,8 @@ export function filterChips(
   const picked = groups ? knownTags(v.journalTags, groups) : [];
   if (picked.length)
     chips.push({ key: "tags", label: describeJournalTags(picked, groups), remove: () => s.journalTags.set([]) });
+  if (qqqOk && v.phases.length)
+    chips.push({ key: "phase", label: describePhases(v.phases, v.phaseView), remove: () => s.phases.set([]) });
   if (breadthOk)
     for (const ma of [50, 200] as const) {
       const r = ma === 50 ? v.abv50 : v.abv200;

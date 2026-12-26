@@ -34,6 +34,7 @@
     type PosGroupBy,
   } from "$lib/stores";
   import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
+  import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { priceChanges } from "$lib/priceChange";
   import {
     applyFilterParams,
@@ -252,6 +253,7 @@
       breadth: $breadthLookups,
       changes: $priceChanges,
       journal: $journal,
+      qqq: $qqqAtEntry,
     }),
   );
   const filtered = $derived(filterOutcome.filtered);

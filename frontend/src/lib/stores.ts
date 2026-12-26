@@ -369,6 +369,11 @@ export interface PositionFilterStores {
   changeRules: Writable<ChangeRule[]>;
   pnl: Writable<PnlFilter>;
   journalTags: Writable<string[]>;
+  /** QQQ market phases at entry (MARKET_PHASES zone keys): keep positions
+   *  opened in any of them; empty for any phase. */
+  phases: Writable<string[]>;
+  /** Which phase the phase filter goes by (see PhaseView). */
+  phaseView: Writable<PhaseView>;
 }
 function positionFilterStores(prefix: string): PositionFilterStores {
   return {
@@ -383,6 +388,9 @@ function positionFilterStores(prefix: string): PositionFilterStores {
     changeRules: persisted<ChangeRule[]>(`${prefix}.changeRules`, []),
     pnl: persisted<PnlFilter>(`${prefix}.pnl`, ANY_PNL),
     journalTags: persisted<string[]>(`${prefix}.journalTags`, []),
+    phases: persisted<string[]>(`${prefix}.phases`, []),
+    // Not ".phaseView": ibkr.posStats.phaseView is the Stats phase card's.
+    phaseView: persisted<PhaseView>(`${prefix}.phaseFilterView`, "then"),
   };
 }
 /** The Positions page's filters. */
@@ -399,12 +407,13 @@ export const statsSymbols = persisted<string[]>("ibkr.posStats.symbols", []);
  *  cost to open. */
 export type StatsUnit = "r" | "pct";
 export const statsUnit = persisted<StatsUnit>("ibkr.posStats.unit", "r");
-/** Which QQQ market phase the Positions Stats phase card groups each
- *  position by: as it looked on the day it was opened (worked out from the
- *  closes up to then), or as today's chart draws that day, with hindsight
- *  (lib/qqqAtEntry). */
-export type StatsPhaseView = "then" | "drawn";
-export const statsPhaseView = persisted<StatsPhaseView>("ibkr.posStats.phaseView", "then");
+/** Which QQQ market phase to go by for a position: as it looked on the day
+ *  it was opened (worked out from the closes up to then), or as today's
+ *  chart draws that day, with hindsight (lib/qqqAtEntry). */
+export type PhaseView = "then" | "drawn";
+/** The Positions Stats phase card's choice -- its own, apart from the
+ *  phase filter's. */
+export const statsPhaseView = persisted<PhaseView>("ibkr.posStats.phaseView", "then");
 
 export type PosGroupBy = "exit" | "entry";
 

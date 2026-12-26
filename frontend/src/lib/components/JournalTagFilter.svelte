@@ -8,6 +8,7 @@
    */
   import type { JournalGroup } from "$lib/api";
   import { UNTAGGED } from "$lib/stores";
+  import CountChip from "./CountChip.svelte";
 
   interface Props {
     groups: JournalGroup[];
@@ -36,19 +37,14 @@
         <span class="jl">{g.name}</span>
         <span class="chips">
           {#each shown(g) as t (t.id)}
-            {@const n = counts.get(t.id) ?? 0}
-            <button
-              type="button"
-              class="chip"
-              style:--c={t.color || null}
+            <CountChip
+              label={t.name}
+              count={counts.get(t.id) ?? 0}
+              color={t.color}
               title={t.meaning || undefined}
-              class:active={value.includes(t.id)}
-              class:none={n === 0 && !value.includes(t.id)}
-              aria-pressed={value.includes(t.id)}
+              active={value.includes(t.id)}
               onclick={() => toggle(t.id)}
-            >
-              {t.name}<span class="n">{n}</span>
-            </button>
+            />
           {/each}
         </span>
       </div>
@@ -91,29 +87,7 @@
     gap: 4px;
     min-width: 0;
   }
-  .chip {
-    font: inherit;
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    padding: 3px 8px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-12);
-    background: var(--surface);
-    color: var(--dim-70);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .chip:hover {
-    border-color: var(--accent);
-  }
-  .chip.none {
-    color: var(--dim-35);
-  }
-  .chip.active {
-    background: var(--c, var(--accent));
-    border-color: var(--c, var(--accent));
-    color: var(--on-ink);
-  }
+  /* The Untagged only link's count. */
   .n {
     margin-left: 5px;
     font-size: var(--text-2xs);

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { BreadthRange, ChangeRule, PnlFilter, PosSide } from "$lib/stores";
+  import type { BreadthRange, ChangeRule, PhaseView, PnlFilter, PosSide } from "$lib/stores";
   import type { JournalGroup } from "$lib/api";
 
   /** The breadth-at-entry section's data -- left out when the breadth
@@ -54,6 +54,19 @@
     onChange: (next: string[]) => void;
   }
 
+  /** The QQQ market phase section's data (see PhaseFilter) -- left out
+   *  until QQQ's prices load. */
+  export interface PhaseFilterProps {
+    /** Picked phase keys. */
+    value: string[];
+    view: PhaseView;
+    /** Phase key -> how many positions the other filters leave were bought
+     *  in it. */
+    counts: Map<string, number>;
+    onChange: (next: string[]) => void;
+    onViewChange: (view: PhaseView) => void;
+  }
+
   /** The filters themselves -- what lib/positionFilters' filterControls
    *  builds from a page's stores. */
   export interface PositionFilterControls {
@@ -66,6 +79,7 @@
     onCategoriesChange: (next: string[]) => void;
     pnl?: PnlFilterProps;
     journal?: JournalFilterProps;
+    phase?: PhaseFilterProps;
     breadth?: BreadthFilterProps;
     priceChange?: PriceChangeFilterProps;
   }
@@ -75,8 +89,9 @@
   /**
    * Consolidated "Filters" popover -- date range, side (long/short), asset
    * category, realized P&L (see RealizedPnlFilter), journal tags (see
-   * JournalTagFilter), breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
-   * and price change before entry (see PriceChangeFilter) together behind
+   * JournalTagFilter), breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter),
+   * price change before entry (see PriceChangeFilter) and QQQ market phase
+   * at entry (see PhaseFilter) together behind
    * one pill with a count badge, rather than each as its own control. Used
    * by the Positions page's toolbar and Positions Overview's Monthly P&L
    * card, each with its own state (lib/positionFilters). On the Positions
@@ -90,6 +105,7 @@
   import PriceChangeFilter from "./PriceChangeFilter.svelte";
   import RealizedPnlFilter from "./RealizedPnlFilter.svelte";
   import JournalTagFilter from "./JournalTagFilter.svelte";
+  import PhaseFilter from "./PhaseFilter.svelte";
 
 
   interface Props extends PositionFilterControls {
@@ -113,6 +129,7 @@
     matchCount,
     pnl,
     journal,
+    phase,
     breadth,
     priceChange,
   }: Props = $props();
@@ -124,13 +141,15 @@
     (dateFrom || dateTo ? 1 : 0) + (side !== "all" ? 1 : 0) + (activeCategories.length > 0 ? 1 : 0) +
       (pnl && !isAnyPnl(pnl.value) ? 1 : 0) +
       (journal && journal.value.length > 0 ? 1 : 0) +
+      (phase && phase.value.length > 0 ? 1 : 0) +
       (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0) +
       (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0),
   );
 
   // One column per kind of filter -- when, breadth at entry, price change
-  // -- side by side, so the popover grows wider rather than taller.
-  const columns = $derived(1 + (breadth ? 1 : 0) + (priceChange ? 1 : 0));
+  // and QQQ phase -- side by side, so the popover grows wider rather than
+  // taller.
+  const columns = $derived(1 + (breadth ? 1 : 0) + (priceChange || phase ? 1 : 0));
 
   // The widest layout the window has room for -- three columns, then the
   // basics as a row over the other two, then one column. The panel opens
@@ -162,6 +181,7 @@
     onCategoriesChange([]);
     pnl?.onChange(ANY_PNL);
     journal?.onChange([]);
+    phase?.onChange([]);
     breadth?.onChange(50, ANY_BREADTH, false);
     breadth?.onChange(200, ANY_BREADTH, false);
     priceChange?.onChange([]);
@@ -353,8 +373,9 @@
         </div>
       {/if}
 
-      {#if priceChange}
+      {#if priceChange || phase}
         <div class="col">
+        {#if priceChange}
         <div class="sec">
           <div class="sec-label">
             Price change before entry <span class="sec-hint">up to the close before the buy</span>
@@ -367,6 +388,23 @@
             onChange={priceChange.onChange}
           />
         </div>
+        {/if}
+        {#if phase}
+          <div class="sec" class:after={!!priceChange}>
+            <div class="sec-label">
+              QQQ market phase <span class="sec-hint"
+                >on the day you bought, {phase.view === "then" ? "as it looked then" : "as today's chart draws it"}</span
+              >
+            </div>
+            <PhaseFilter
+              value={phase.value}
+              view={phase.view}
+              counts={phase.counts}
+              onChange={phase.onChange}
+              onViewChange={phase.onViewChange}
+            />
+          </div>
+        {/if}
         </div>
       {/if}
       </div>
@@ -440,6 +478,12 @@
   }
   .sec:last-child {
     margin-bottom: 0;
+  }
+  /* A second section in a column, under a ruled line. */
+  .sec.after {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-08);
   }
 
   /* Columns side by side: the basics (dates, side, category) at a fixed
