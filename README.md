@@ -429,6 +429,68 @@ groups by.
   day before QQQ has 200 days of prices) is left out, with a line saying how
   many.
 
+## Positions Simulate
+
+**Positions Simulate** in the nav asks: what if you had sized differently?
+Each **rule** is a set of conditions from the Positions **Filters** popover
+(ABV/50, ABV/200, price change, side, tags, dates and so on, but not
+Realized P&L), and a size: **× X** buys X times the quantity, **÷ X** a
+1/X share of it, X from 1 to 5. Every position the rule matches gets
+that size; the rest stay as they were. The page then shows your realized
+P&L, risk and stats as they would have been. Up to 5 rules; a new page
+starts with one, ABV/50 50–100% at ×2. The page remembers the rules, and
+they go into the link too, so a link opens the same simulation.
+
+- **Overlaps multiply.** A position that two rules match gets both sizes:
+  ×2 and ×1.5 make ×3, ×2 and ÷2 cancel out. The order of the rules doesn't
+  matter. When any position is matched by more than one rule, a banner says
+  which rules overlap, at what combined size and on how many positions
+  (**Show them** lists them), and each rule's card says it too. It turns red
+  when a combination reaches ×4 or more, or ÷4 or less.
+- **Commissions** — **Scale with size** (the default): the whole P&L,
+  commission included, is multiplied, as if a bigger order paid
+  proportionally more. **Stay fixed**: only the P&L before commission is
+  multiplied, and each position keeps the commission it paid.
+- Quantities aren't rounded to whole shares: ×1.5 of 3 shares is 4.5.
+- A rule that uses breadth or price changes matches nothing until those have
+  loaded, rather than everything.
+
+What changes and what doesn't: the total, every month and phase, the
+drawdown, the capital at work and the biggest loss all change. So do **1R**
+(the average loss) and **Avg R:R** (avg win $ ÷ avg loss $), because a rule
+that resizes more wins than losses, or the bigger ones, moves the two
+averages apart. Win rate and % of cost stay the same while commissions
+scale; with fixed commissions a small win can turn into a loss after
+resizing down, or the other way round, and the Win rate tile says how many.
+
+The page shows:
+
+- **Actual realized**, **Simulated realized**, the **Difference** and how
+  many positions were **Resized**.
+- Risk, actual → simulated: **Max drawdown**, **Peak capital at work** (the
+  most entry cost open at once), **Biggest single loss**, **Avg R:R**, **1R**
+  and **Win rate**.
+- The cumulative P&L, actual and simulated, by the **Group by** date.
+- **Where the difference comes from**: one row per combination of rules,
+  then the positions no rule resized, then the total.
+- **R per position**, the Positions Stats histogram: filled bars are
+  simulated, the dashed outline is the actual. **Same 1R** measures both in
+  the actual 1R, so a resized loss shows as more (or fewer) R; **Each its
+  own 1R** measures the simulated positions in their own average loss.
+- **By QQQ market phase · per month**, the Positions Stats card, with the
+  simulated P&L, the actual one and the difference per phase and per month,
+  and Avg R:R as actual → simulated.
+- The positions themselves: by default every resized one, the biggest
+  change first; click a histogram bar or a month to list those instead.
+
+The year switch, **All / Open only / Closed only** (Closed only by
+default), **Carry-in only** and **Group by** (Entry date by default) work
+as on Positions Stats and are this page's own. An open position counts, and
+is resized, by the P&L it has realized so far, and its capital is at work
+up to today; Group by also sets the
+date a rule's date range checks. It's all worked out in the browser from
+the `/api/positions` response: nothing is sent back or saved on the server.
+
 ## Market breadth (ABV/50, ABV/200)
 
 The two strips under the side panel's QQQ chart show, for each trading day,
@@ -643,6 +705,10 @@ frontend/
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters
   src/lib/components/PhaseMonthly.svelte  Positions Stats' card: win rate, P&L and positions per month by QQQ phase
+  src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
+  src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital
+  src/lib/simRules.ts                     its rules: defaults, saving, the rules= link parameter
+  src/lib/components/SimRuleCard.svelte, SimOverlapWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap banner, chart
   src/lib/components/ZonePill.svelte      a background zone (MA trend, phase) as a coloured pill
   src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter

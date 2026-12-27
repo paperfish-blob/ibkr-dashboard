@@ -67,6 +67,12 @@
       icon: "M2.5 13.5h11M4 13.5V9M6.5 13.5V5M9 13.5V7.5M11.5 13.5V10.5",
     },
     {
+      label: "Positions Simulate",
+      path: "/positions/simulate",
+      keywords: ["positions simulate", "simulate", "simulation", "what if", "sizing", "size", "position size", "rules"],
+      icon: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
+    },
+    {
       label: "History",
       path: "/history",
       keywords: ["history", "downloads", "flex", "statement", "sync"],

@@ -83,9 +83,23 @@
     currency?: string;
     selected?: PhasePick | null;
     onSelect?: (pick: PhasePick | null) => void;
+    /** Positions Simulate: `positions` carry the simulated P&L, and this
+     *  gives each one's actual P&L. The cards and months then show actual
+     *  and the difference beside it, and Avg R:R as actual → simulated. */
+    actualOf?: (p: ModPosition) => number;
   }
-  let { positions, what = "closed positions", view, onView, groupBy, currency = "USD", selected = null, onSelect }: Props =
-    $props();
+  let {
+    positions,
+    what = "closed positions",
+    view,
+    onView,
+    groupBy,
+    currency = "USD",
+    selected = null,
+    onSelect,
+    actualOf,
+  }: Props = $props();
+  const compare = $derived(!!actualOf);
   const monthWord = $derived(groupBy === "entry" ? "bought" : "sold");
 
   const VIEWS = [
@@ -99,6 +113,8 @@
     key: string;
     month: string;
     pnl: number;
+    /** The actual P&L, when comparing (else the same as pnl). */
+    apnl: number;
   }
   const rows = $derived.by((): Row[] => {
     const q = $qqqAtEntry;
@@ -107,7 +123,10 @@
     for (const p of positions) {
       const key = phaseKeyOf(p, view, groupBy, q);
       const month = monthOf(p, groupBy);
-      if (key && month) out.push({ p, key, month, pnl: num(p.realized_pnl) });
+      if (key && month) {
+        const pnl = num(p.realized_pnl);
+        out.push({ p, key, month, pnl, apnl: actualOf ? actualOf(p) : pnl });
+      }
     }
     return out;
   });
@@ -178,9 +197,15 @@
     winSum: number;
     losses: number;
     lossSum: number;
+    /** The same, from the actual P&L (Positions Simulate). */
+    apnl: number;
+    aWins: number;
+    aWinSum: number;
+    aLosses: number;
+    aLossSum: number;
   }
   function tally(list: Row[]): Tally {
-    const t: Tally = { n: list.length, wins: 0, pnl: 0, winSum: 0, losses: 0, lossSum: 0 };
+    const t: Tally = { n: list.length, wins: 0, pnl: 0, winSum: 0, losses: 0, lossSum: 0, apnl: 0, aWins: 0, aWinSum: 0, aLosses: 0, aLossSum: 0 };
     for (const r of list) {
       t.pnl += r.pnl;
       if (r.pnl > 0) {
@@ -189,6 +214,14 @@
       } else if (r.pnl < 0) {
         t.losses++;
         t.lossSum -= r.pnl;
+      }
+      t.apnl += r.apnl;
+      if (r.apnl > 0) {
+        t.aWins++;
+        t.aWinSum += r.apnl;
+      } else if (r.apnl < 0) {
+        t.aLosses++;
+        t.aLossSum -= r.apnl;
       }
     }
     return t;
@@ -200,6 +233,9 @@
    *  Overview's Monthly card; null without a win and a loss to divide. */
   const avgRR = (t: Tally) => (t.wins && t.losses ? t.winSum / t.wins / (t.lossSum / t.losses) : null);
   const fmtRR = (t: Tally) => avgRR(t)?.toFixed(1) ?? "—";
+  const actualRR = (t: Tally) => (t.aWins && t.aLosses ? t.aWinSum / t.aWins / (t.aLossSum / t.aLosses) : null);
+  /** "4.8 → 6.1" when comparing, else as fmtRR. */
+  const fmtRRBoth = (t: Tally) => (compare ? `${actualRR(t)?.toFixed(1) ?? "—"} → ${fmtRR(t)}` : fmtRR(t));
 
   // The picked card; one that's gone after a filter or a switch falls back
   // to All phases.
@@ -265,7 +301,9 @@
   <div class="hd">
     <div class="hd-left">
       <div class="eyebrow">By QQQ market phase · per month</div>
-      <div class="title">Win rate, Realized P&amp;L and positions in each market phase</div>
+      <div class="title">
+        {compare ? "Simulated Realized P&L in each market phase, against actual" : "Win rate, Realized P&L and positions in each market phase"}
+      </div>
       <div class="caption">
         The QQQ market phase on the day you {monthWord}, by the month you {monthWord}. Pick a card to see that phase month by
         month.
@@ -307,9 +345,14 @@
               <ZonePill zone={zoneOf(MARKET_PHASES, c.key)} />
             {/if}
             <b class="c-pnl {toneOf(c.pnl)}">{whole(c.pnl)}</b>
+            {#if compare}
+              <span class="c-sub">actual <em>{whole(c.apnl)}</em> · <em class={toneOf(c.pnl - c.apnl)}>{whole(c.pnl - c.apnl)}</em></span>
+            {/if}
             <span class="c-sub">Won <em class="pos">{whole(c.winSum)}</em> · Lost <em class="neg">{whole(-c.lossSum)}</em></span>
             <span class="c-sub"><em>{c.n}</em> position{c.n === 1 ? "" : "s"} · <em>{rate(c).toFixed(0)}%</em> win rate</span>
-            <span class="c-sub" title="Average win $ ÷ average loss $"><em>{fmtRR(c)}</em> avg R:R</span>
+            <span class="c-sub" title={compare ? "Average win $ ÷ average loss $, actual → simulated" : "Average win $ ÷ average loss $"}
+              ><em>{fmtRRBoth(c)}</em> avg R:R</span
+            >
             <span class="c-bar"><i style:width="{rate(c)}%"></i></span>
           </button>
         {/each}
@@ -365,6 +408,25 @@
             <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n}>{m.n || "—"}</span>
           {/each}
 
+          {#if compare}
+            <span class="row-k line" title="The month's realized P&amp;L as it was">Actual</span>
+            {#each perMonth as m (m.month)}
+              <span class="cell line money" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n} class:pos={m.apnl > 0} class:neg={m.apnl < 0}
+                >{m.n ? whole(m.apnl) : "—"}</span
+              >
+            {/each}
+            <span class="row-k line" title="Simulated − actual">Difference</span>
+            {#each perMonth as m (m.month)}
+              <span
+                class="cell line money"
+                class:gap={months.gapBefore.has(m.month)}
+                class:nil={!m.n}
+                class:pos={m.pnl - m.apnl > 0.005}
+                class:neg={m.pnl - m.apnl < -0.005}>{m.n ? whole(m.pnl - m.apnl) : "—"}</span
+              >
+            {/each}
+          {/if}
+
           <span class="row-k line" title="Dollars made by the month's winners">Won</span>
           {#each perMonth as m (m.month)}
             <span class="cell line money" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n} class:pos={m.wins > 0}
@@ -393,9 +455,9 @@
             </span>
           {/each}
 
-          <span class="row-k line" title="Average win $ ÷ average loss $">Avg R:R</span>
+          <span class="row-k line" title={compare ? "Average win $ ÷ average loss $, actual → simulated" : "Average win $ ÷ average loss $"}>Avg R:R</span>
           {#each perMonth as m (m.month)}
-            <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={avgRR(m) === null}>{fmtRR(m)}</span>
+            <span class="cell line" class:gap={months.gapBefore.has(m.month)} class:nil={avgRR(m) === null}>{fmtRRBoth(m)}</span>
           {/each}
         </div>
       </div>
@@ -423,10 +485,13 @@
         >
       </div>
       <div class="t-row"><span>Win rate</span><b>{rate(tipMonth).toFixed(0)}%</b></div>
-      <div class="t-row"><span>Avg R:R</span><b>{fmtRR(tipMonth)}</b></div>
+      <div class="t-row"><span>Avg R:R</span><b>{fmtRRBoth(tipMonth)}</b></div>
       <div class="t-row">
-        <span>Realized P&amp;L</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl, currency)}</b>
+        <span>{compare ? "Simulated P&L" : "Realized P&L"}</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl, currency)}</b>
       </div>
+      {#if compare}
+        <div class="t-row"><span>Actual P&amp;L</span><b class={toneOf(tipMonth.apnl)}>{fmtMoney(tipMonth.apnl, currency)}</b></div>
+      {/if}
       <div class="t-row">
         <span>Per position</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl / tipMonth.n, currency)}</b>
       </div>

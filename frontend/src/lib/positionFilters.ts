@@ -68,23 +68,33 @@ export interface PositionFilterValues {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SIDES: PosSide[] = ["all", "long", "short"];
 
+/** Filters as stored (JSON from localStorage, or anything), made safe. */
+export function toFilterValues(raw: unknown): PositionFilterValues {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    dateFrom: typeof r.dateFrom === "string" && DATE.test(r.dateFrom) ? r.dateFrom : null,
+    dateTo: typeof r.dateTo === "string" && DATE.test(r.dateTo) ? r.dateTo : null,
+    side: SIDES.includes(r.side as PosSide) ? (r.side as PosSide) : "all",
+    assetCategories: Array.isArray(r.assetCategories) ? r.assetCategories.filter((c) => typeof c === "string") : [],
+    abv50: breadthRange(r.abv50),
+    abv200: breadthRange(r.abv200),
+    abv50Not: r.abv50Not === true,
+    abv200Not: r.abv200Not === true,
+    changeRules: changeRules(r.changeRules),
+    pnl: pnlFilter(r.pnl),
+    journalTags: journalTags(r.journalTags),
+  };
+}
+
+/** No filter set. */
+export const NO_FILTERS: PositionFilterValues = toFilterValues({});
+
 /** The stores' values, made safe -- they're JSON from localStorage. */
 export function filterValues(s: PositionFilterStores): Readable<PositionFilterValues> {
   return derived(
     [s.dateFrom, s.dateTo, s.side, s.assetCategories, s.abv50, s.abv200, s.abv50Not, s.abv200Not, s.changeRules, s.pnl, s.journalTags],
-    ([dateFrom, dateTo, side, cats, abv50, abv200, not50, not200, rules, pnl, tags]) => ({
-      dateFrom: typeof dateFrom === "string" && DATE.test(dateFrom) ? dateFrom : null,
-      dateTo: typeof dateTo === "string" && DATE.test(dateTo) ? dateTo : null,
-      side: SIDES.includes(side) ? side : "all",
-      assetCategories: Array.isArray(cats) ? cats.filter((c) => typeof c === "string") : [],
-      abv50: breadthRange(abv50),
-      abv200: breadthRange(abv200),
-      abv50Not: not50 === true,
-      abv200Not: not200 === true,
-      changeRules: changeRules(rules),
-      pnl: pnlFilter(pnl),
-      journalTags: journalTags(tags),
-    }),
+    ([dateFrom, dateTo, side, assetCategories, abv50, abv200, abv50Not, abv200Not, changeRules, pnl, journalTags]) =>
+      toFilterValues({ dateFrom, dateTo, side, assetCategories, abv50, abv200, abv50Not, abv200Not, changeRules, pnl, journalTags }),
   );
 }
 

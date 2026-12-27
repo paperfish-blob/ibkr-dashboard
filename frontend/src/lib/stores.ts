@@ -143,6 +143,13 @@ export const statsPositionsLoading = statsPositionsFeed.loading;
 export const statsPositionsError = statsPositionsFeed.error;
 export const refreshStatsPositions = statsPositionsFeed.refresh;
 
+/** Positions Simulate's own response. */
+const simPositionsFeed = positionsFeed();
+export const simPositions = simPositionsFeed.data;
+export const simPositionsLoading = simPositionsFeed.loading;
+export const simPositionsError = simPositionsFeed.error;
+export const refreshSimPositions = simPositionsFeed.refresh;
+
 // ── Preferences ───────────────────────────────────────────────────────────────
 
 export type TxFilter = "all" | "realized" | "opening";
@@ -499,6 +506,29 @@ export const posGroupBy = persisted<PosGroupBy>("ibkr.pos.groupBy2", "entry");
  *  phase is read on and its month on the phase chart, the date the Filters
  *  popover's range keys off, and the table's day bands. */
 export const statsGroupBy = persisted<PosGroupBy>("ibkr.posStats.groupBy", "entry");
+
+// ── Positions Simulate ────────────────────────────────────────────────────────
+
+/** Positions Simulate's rules, as stored: lib/simulate readRules makes
+ *  them safe. */
+export const simRules = persisted<unknown>("ibkr.posSim.rules", null);
+/** Whether a resized position's commission scales with its size (true) or
+ *  stays what it paid (lib/simulate). */
+export const simCommissionsScale = persisted<boolean>("ibkr.posSim.commissionsScale", true);
+/** Positions Simulate's own Group by and Carry-in only, apart from Stats'
+ *  (lib/positionFilters carryInModeFor). */
+export const simGroupBy = persisted<PosGroupBy>("ibkr.posSim.groupBy", "entry");
+export const simCarryInOnly = persisted<boolean>("ibkr.posSim.carryInOnly", false);
+/** Positions Simulate's All / Open only / Closed only -- its own, Closed
+ *  only unless switched. An open position counts, and is resized, by what
+ *  it has realized so far. */
+export const simFilter = persisted<PosFilter>("ibkr.posSim.filter", "closed");
+/** Which 1R the simulated R histogram measures in: the actual positions'
+ *  average loss, so both sides share one yardstick, or its own. */
+export type SimRUnit = "actual" | "own";
+export const simRUnit = persisted<SimRUnit>("ibkr.posSim.rUnit", "actual");
+/** The phase section's view, as statsPhaseView. */
+export const simPhaseView = persisted<StatsPhaseView>("ibkr.posSim.phaseView", "then");
 
 /** The position side panel's width in px, or "full" for the whole window --
  *  set by dragging its left edge or its Narrow / Wide / Full buttons, and

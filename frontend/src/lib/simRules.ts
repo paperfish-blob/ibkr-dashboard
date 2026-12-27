@@ -1,0 +1,147 @@
+/**
+ * Positions Simulate's rules: what each one is, how it's kept (simRules in
+ * localStorage, and the page's link), and a stand-in for the Filters
+ * popover's stores so the popover can edit a rule in place.
+ */
+import type { Writable } from "svelte/store";
+import {
+  applyFilterParams,
+  filterParams,
+  toFilterValues,
+  type PositionFilterValues,
+} from "$lib/positionFilters";
+import { ANY_PNL, isAnyBreadth, isAnyPnl, isChangeRuleOn, type PositionFilterStores } from "$lib/stores";
+import { X_MAX, X_MIN, X_STEP, factorOf, type SizeMode } from "$lib/simulate";
+
+export interface SimRule {
+  id: number;
+  mode: SizeMode;
+  x: number;
+  /** Which positions it resizes: the popover's filters, Realized P&L never
+   *  among them (a size can't depend on how the trade ended). */
+  filters: PositionFilterValues;
+}
+
+export const MAX_RULES = 5;
+
+export const ruleFactor = (r: SimRule): number => factorOf(r.mode, r.x);
+
+/** X kept between X_MIN and X_MAX, on the slider's steps. */
+export function clampX(x: unknown): number {
+  const v = typeof x === "number" ? x : Number(x);
+  if (!Number.isFinite(v)) return 2;
+  return Math.min(X_MAX, Math.max(X_MIN, Math.round(v / X_STEP) * X_STEP));
+}
+
+/** A rule's filters made safe, with no Realized P&L. */
+const ruleFilters = (raw: unknown): PositionFilterValues => ({ ...toFilterValues(raw), pnl: ANY_PNL });
+
+/** The rules a first visit starts with: ABV/50 at 50% or more, × 2. */
+export function defaultRules(): SimRule[] {
+  return [{ id: 1, mode: "x", x: 2, filters: ruleFilters({ abv50: [50, 100] }) }];
+}
+
+/** Stored rules (JSON from localStorage) made safe; none stored: the
+ *  default. */
+export function readRules(raw: unknown): SimRule[] {
+  if (!Array.isArray(raw)) return defaultRules();
+  const used = new Set<number>();
+  const out: SimRule[] = [];
+  for (const item of raw.slice(0, MAX_RULES)) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    let id = typeof r.id === "number" && Number.isInteger(r.id) && r.id > 0 ? r.id : 1;
+    while (used.has(id)) id++;
+    used.add(id);
+    out.push({ id, mode: r.mode === "d" ? "d" : "x", x: clampX(r.x), filters: ruleFilters(r.filters) });
+  }
+  return out;
+}
+
+export const nextRuleId = (rules: SimRule[]): number => Math.max(0, ...rules.map((r) => r.id)) + 1;
+
+/** A new rule after `rules`: no conditions yet, × 2. */
+export function newRule(rules: SimRule[]): SimRule {
+  return { id: nextRuleId(rules), mode: "x", x: 2, filters: ruleFilters({}) };
+}
+
+/** Whether a rule has any condition. One with none matches every position. */
+export function hasConditions(f: PositionFilterValues): boolean {
+  return (
+    !!f.dateFrom ||
+    !!f.dateTo ||
+    f.side !== "all" ||
+    f.assetCategories.length > 0 ||
+    f.journalTags.length > 0 ||
+    !isAnyBreadth(f.abv50) ||
+    !isAnyBreadth(f.abv200) ||
+    f.changeRules.some(isChangeRuleOn) ||
+    !isAnyPnl(f.pnl)
+  );
+}
+
+/** What a rule needs loaded before it can be judged. */
+export const usesBreadth = (f: PositionFilterValues): boolean => !isAnyBreadth(f.abv50) || !isAnyBreadth(f.abv200);
+export const usesChanges = (f: PositionFilterValues): boolean => f.changeRules.some(isChangeRuleOn);
+
+/**
+ * The popover's stores for one rule: each writes straight into
+ * `rule.filters`, so with `rule` reactive ($state) the popover edits the
+ * rule in place. Subscribing gives the value once; the page reads the rule
+ * itself, never these.
+ */
+export function ruleStores(rule: SimRule): PositionFilterStores {
+  function field<K extends keyof PositionFilterValues>(k: K): Writable<PositionFilterValues[K]> {
+    return {
+      subscribe(run) {
+        run(rule.filters[k]);
+        return () => {};
+      },
+      set(v) {
+        rule.filters[k] = v;
+      },
+      update(fn) {
+        rule.filters[k] = fn(rule.filters[k]);
+      },
+    };
+  }
+  return {
+    dateFrom: field("dateFrom"),
+    dateTo: field("dateTo"),
+    side: field("side"),
+    assetCategories: field("assetCategories"),
+    abv50: field("abv50"),
+    abv200: field("abv200"),
+    abv50Not: field("abv50Not"),
+    abv200Not: field("abv200Not"),
+    changeRules: field("changeRules"),
+    pnl: field("pnl"),
+    journalTags: field("journalTags"),
+  };
+}
+
+// ── The page's link ───────────────────────────────────────────────────────
+
+/** The rules for the link's `rules=`: each as its size ("x=2" or "d=1.5")
+ *  and its filters' own link parameters, the rules joined by ";". The
+ *  caller encodes it. */
+export function rulesParam(rules: SimRule[]): string {
+  return rules
+    .map((r) => [`${r.mode}=${r.x}`, ...filterParams({ ...r.filters, pnl: ANY_PNL })].join("&"))
+    .join(";");
+}
+
+/** rulesParam read back; nothing readable: null. */
+export function parseRulesParam(s: string | null): SimRule[] | null {
+  if (!s) return null;
+  const out: SimRule[] = [];
+  for (const part of s.split(";").slice(0, MAX_RULES)) {
+    const qs = new URLSearchParams(part);
+    const mode: SizeMode = qs.has("d") ? "d" : "x";
+    const rule: SimRule = { id: out.length + 1, mode, x: clampX(qs.get(mode)), filters: ruleFilters({}) };
+    applyFilterParams(qs, ruleStores(rule));
+    rule.filters = ruleFilters(rule.filters);
+    out.push(rule);
+  }
+  return out.length ? out : null;
+}

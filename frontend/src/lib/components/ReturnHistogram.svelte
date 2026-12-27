@@ -86,6 +86,14 @@
     /** What the positions are, by the page's status switch: "closed
      *  positions", "open positions" or "positions". */
     what?: string;
+    /** Outlines that aren't "before filtering" but another set of the same
+     *  positions (Positions Simulate: the actual ones): the caption's
+     *  sentence and the tooltip row's name. Outlines then always show. */
+    outline?: { caption: string; row: string };
+    /** Shows the R / % of cost switch. */
+    showUnits?: boolean;
+    /** Replaces the "1R = ..." line. */
+    oneRNote?: string;
   }
   let {
     items,
@@ -101,7 +109,11 @@
     leftOut = 0,
     leftOutOpen = 0,
     what = "closed positions",
+    outline,
+    showUnits = true,
+    oneRNote,
   }: Props = $props();
+  const ghosts = $derived(filtered || !!outline);
 
   const UNITS = [
     { value: "r", label: "R" },
@@ -121,7 +133,9 @@
   }
   const bins = $derived(byBin(items));
   const baseBins = $derived(byBin(base));
-  const maxCount = $derived(Math.max(1, ...baseBins.map((l) => l.length)));
+  // The outlines set the scale; bars taller than theirs (only when the
+  // outlines aren't a superset, as in Positions Simulate) still fit.
+  const maxCount = $derived(Math.max(1, ...baseBins.map((l) => l.length), ...bins.map((l) => l.length)));
 
   const wins = $derived(items.filter((it) => pnlOf(it) > 0));
   const losses = $derived(items.filter((it) => pnlOf(it) < 0));
@@ -188,12 +202,14 @@
         {:else}
           Realized P&amp;L as a % of what you paid, one bar per percent. Losses red, wins green. The end bars hold
           everything past ±10%.
-        {/if}{#if filtered}{" "}The dashed outline is the bar before filtering.{/if}
+        {/if}{#if outline}{" "}{outline.caption}{:else if filtered}{" "}The dashed outline is the bar before filtering.{/if}
       </div>
     </div>
     <div class="hd-right">
-      <SegToggle options={UNITS} active={unit} onChange={(v) => onUnit?.(v as StatsUnit)} />
-      {#if isR && oneR !== null}
+      {#if showUnits}<SegToggle options={UNITS} active={unit} onChange={(v) => onUnit?.(v as StatsUnit)} />{/if}
+      {#if isR && oneRNote}
+        <div class="rdef">{oneRNote}</div>
+      {:else if isR && oneR !== null}
         <div class="rdef">
           1R = <b>{fmtPriceLike(oneR, currency)}</b> · the average loss of the {losses.length} loss{losses.length === 1
             ? ""
@@ -201,7 +217,7 @@
         </div>
       {/if}
       <div class="counts">
-        <b>{items.length}</b>{filtered ? ` of ${base.length}` : ""} {what} · <b>{losses.length}</b> losses ·
+        <b>{items.length}</b>{filtered && !outline ? ` of ${base.length}` : ""} {what} · <b>{losses.length}</b> losses ·
         <b>{wins.length}</b> wins
       </div>
       <div class="hint">Hover a bar for its numbers, click it to list its positions</div>
@@ -229,7 +245,7 @@
           onclick={() => onSelect?.(selected === bin ? null : bin)}
         >
           <span class="area">
-            {#if filtered && before > 0}
+            {#if ghosts && before > 0}
               <span class="ghost" style:height="{(before / maxCount) * 100}%"></span>
             {/if}
             {#if n > 0}
@@ -256,7 +272,8 @@
           <div class="t-row"><span>Positions</span><b>{tip.count}</b></div>
           <div class="t-row"><span>Share of all</span><b>{tip.share.toFixed(1)}%</b></div>
           <div class="t-row"><span>Realized P&amp;L</span><b class={toneOf(tip.pnl)}>{fmtMoney(tip.pnl, currency)}</b></div>
-          {#if filtered}<div class="t-row"><span>Before filters</span><b>{tip.before}</b></div>{/if}
+          {#if outline}<div class="t-row"><span>{outline.row}</span><b>{tip.before}</b></div>
+          {:else if filtered}<div class="t-row"><span>Before filters</span><b>{tip.before}</b></div>{/if}
           <div class="t-sub">{selected === hovered ? "Click to show every bar" : "Click to list them below"}</div>
         </div>
       {/if}

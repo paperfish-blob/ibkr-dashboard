@@ -16,6 +16,8 @@
     { href: "/positions/open?reset=1", path: "/positions/open", label: "Open Positions" },
     { href: "/positions/journal", path: "/positions/journal", label: "Positions Journal" },
     { href: "/positions/stats?reset=1", path: "/positions/stats", label: "Positions Stats" },
+    // No reset: the rules are the page's work, kept until changed.
+    { href: "/positions/simulate", path: "/positions/simulate", label: "Positions Simulate" },
     { href: "/history", path: "/history", label: "History" },
   ];
 
@@ -58,6 +60,13 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M4.5 2.5h7.5v11H4.5a1.5 1.5 0 0 1-1.5-1.5V4a1.5 1.5 0 0 1 1.5-1.5z" />
                 <path d="M6 6h4M6 8.5h4" />
+              </svg>
+            {:else if item.path === "/positions/simulate"}
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+                <circle cx="6" cy="4.5" r="1.4" fill="var(--surface)" />
+                <circle cx="10.5" cy="8" r="1.4" fill="var(--surface)" />
+                <circle cx="5" cy="11.5" r="1.4" fill="var(--surface)" />
               </svg>
             {:else}
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
