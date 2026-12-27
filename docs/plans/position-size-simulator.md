@@ -138,7 +138,7 @@ entry date, so it can't match breadth or price-change conditions anyway.
    simulated side by side:
    - **Phase and month** as on Stats: the QQQ phase on the day you bought
      (Entry date) or sold (Exit date), in the month of that day. The same
-     "On the day" or "As drawn today" toggle.
+     "On the day" or "As drawn today" toggle, As drawn today by default.
    - **Cards** for All phases and each phase that has positions. Each card
      shows the simulated net and under it "actual +$X · +$Y difference",
      simulated Won and Lost, positions and win rate, and Avg R:R as

@@ -527,8 +527,10 @@ export const simFilter = persisted<PosFilter>("ibkr.posSim.filter", "closed");
  *  average loss, so both sides share one yardstick, or its own. */
 export type SimRUnit = "actual" | "own";
 export const simRUnit = persisted<SimRUnit>("ibkr.posSim.rUnit", "actual");
-/** The phase section's view, as statsPhaseView. */
-export const simPhaseView = persisted<StatsPhaseView>("ibkr.posSim.phaseView", "then");
+/** The phase section's view, as statsPhaseView but As drawn today unless
+ *  switched. (A new key: the first one saved On the day as soon as the page
+ *  read it.) */
+export const simPhaseView = persisted<StatsPhaseView>("ibkr.posSim.phaseDrawn", "drawn");
 
 /** The position side panel's width in px, or "full" for the whole window --
  *  set by dragging its left edge or its Narrow / Wide / Full buttons, and
