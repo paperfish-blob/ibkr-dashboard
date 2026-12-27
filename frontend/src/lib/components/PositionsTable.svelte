@@ -11,6 +11,27 @@
     rows: Row[];
   }
 
+  /** A cell of an extra column: its text, and optionally a tone (pos /
+   *  neg / flat), bold and a tooltip. */
+  export interface ExtraCell {
+    text: string;
+    tone?: string;
+    strong?: boolean;
+    title?: string;
+  }
+  /** A column a page adds after Realized P&L, pinned with it at the right
+   *  edge (Positions Simulate: Size, Simulated, Difference). `width` is in
+   *  px, fixed, so the pinned columns know where each sits. */
+  export interface ExtraColumn {
+    key: string;
+    label: string;
+    title?: string;
+    width: number;
+    cell: (p: ModPosition) => ExtraCell;
+    /** The day band's cell, from that day's positions; empty without. */
+    dayCell?: (ps: ModPosition[]) => ExtraCell;
+  }
+
   /** The date a position's day band keys off, in the current mode --
    *  falling back the same way either direction: a carry-in has no entry
    *  date to group by, and a position with no exits yet has no exit date. */
@@ -114,6 +135,8 @@
     /** With it, an R column after Return: realized P&L ÷ this many
      *  dollars, the page's 1R (Positions Stats: the average loss). */
     oneR?: number | null;
+    /** Columns after Realized P&L, pinned with it (see ExtraColumn). */
+    extraColumns?: ExtraColumn[];
   }
   let {
     positions,
@@ -126,6 +149,7 @@
     total,
     showReturn = false,
     oneR = null,
+    extraColumns = [],
   }: Props = $props();
   const showR = $derived(oneR !== null && oneR > 0);
   /** QQQ's MA trend and market phase on the entry day (lib/qqqAtEntry),
@@ -134,6 +158,10 @@
   /** Columns between Pos % / breadth and Realized P&L: the two QQQ
    *  columns, Return and R. */
   const extraCols = $derived((showQqq ? 2 : 0) + (showReturn ? 1 : 0) + (showR ? 1 : 0));
+  /** Each extra column's distance from the right edge, and Realized P&L's:
+   *  the widths of the pinned columns after it. */
+  const extraRight = $derived(extraColumns.map((_, k) => extraColumns.slice(k + 1).reduce((a, c) => a + c.width, 0)));
+  const pnlRight = $derived(extraColumns.reduce((a, c) => a + c.width, 0));
 
   const words = $derived(searchWords(search));
   const searching = $derived(words.length > 0);
@@ -230,10 +258,10 @@
 
   /** Symbol, Journal, Status, Side, Qty + Price/Amount/Comm./Order ID +
    *  Realized P&L etc., and the two breadth columns when they're shown. */
-  const totalCols = $derived((showBreadth ? 17 : 15) + extraCols);
+  const totalCols = $derived((showBreadth ? 17 : 15) + extraCols + extraColumns.length);
   /** The day band spans everything left of its count, breadth and total
    *  cells. */
-  const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2) - extraCols);
+  const dayRowSpan = $derived(totalCols - (showBreadth ? 4 : 2) - extraCols - extraColumns.length);
 
   // The Journal column: each position's tags (at most JOURNAL_CHIPS, then
   // "+N") and a note icon whose tooltip is the note's start.
@@ -354,6 +382,18 @@
   </td>
 {/snippet}
 
+{#snippet extraCell(cell: ExtraCell | undefined, k: number, day: boolean)}
+  <td
+    class="num pin xcol {cell?.tone ?? ''}"
+    class:day-total={day}
+    class:strong={cell?.strong}
+    style:right="{extraRight[k]}px"
+    title={cell?.title}
+  >
+    {cell?.text ?? ""}
+  </td>
+{/snippet}
+
 {#snippet marked(text: string)}
   {#each highlight(text, words) as seg, k (k)}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
 {/snippet}
@@ -464,7 +504,10 @@
               {#if showR}
                 <th class="num" title="Realized P&amp;L ÷ 1R ({fmtPriceLike(oneR ?? 0, currency)}, the average loss)">R</th>
               {/if}
-              <th class="num pin">Realized P&amp;L</th>
+              <th class="num pin" style:right="{pnlRight}px">Realized P&amp;L</th>
+              {#each extraColumns as c, k (c.key)}
+                <th class="num pin xcol" style:right="{extraRight[k]}px" style:width="{c.width}px" style:min-width="{c.width}px" title={c.title}>{c.label}</th>
+              {/each}
             </tr>
           </thead>
           <tbody>
@@ -488,7 +531,11 @@
                 {#if showQqq}<td class="qqq-gap"></td><td class="qqq-gap"></td>{/if}
                 {#if showReturn}<td></td>{/if}
                 {#if showR}<td></td>{/if}
-                <td class="day-total num pin {toneOf(groupTotal)}">{fmtMoney(groupTotal, currency)}</td>
+                <td class="day-total num pin {toneOf(groupTotal)}" style:right="{pnlRight}px">{fmtMoney(groupTotal, currency)}</td>
+                {#each extraColumns as c, k (c.key)}
+                  {@const cell = c.dayCell?.(group.rows.map((r) => r.p))}
+                  {@render extraCell(cell, k, true)}
+                {/each}
               </tr>
 
             {#each group.rows as { p, i } (p.symbol + (p.open_date ?? "") + p.open_time + (p.exit_date ?? "") + p.direction + i)}
@@ -573,9 +620,12 @@
                   {@const r = p.realized_pnl === null ? null : num(p.realized_pnl) / (oneR ?? 1)}
                   <td class="num ret {r === null ? 'dash' : toneOf(r)}">{r === null ? EM_DASH : fmtR(r)}</td>
                 {/if}
-                <td class="num pnl pin {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}">
+                <td class="num pnl pin {p.realized_pnl === null ? '' : toneOf(num(p.realized_pnl))}" style:right="{pnlRight}px">
                   {p.realized_pnl === null ? "open" : fmtMoney(num(p.realized_pnl), currency)}
                 </td>
+                {#each extraColumns as c, k (c.key)}
+                  {@render extraCell(c.cell(p), k, false)}
+                {/each}
               </tr>
 
               {#if isExpanded}
@@ -606,7 +656,8 @@
                     {#if showQqq}<td class="qqq-gap"></td><td class="qqq-gap"></td>{/if}
                     {#if showReturn}<td></td>{/if}
                     {#if showR}<td></td>{/if}
-                    <td class="num pnl pin {toneOf(num(leg.realized_pnl))}">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
+                    <td class="num pnl pin {toneOf(num(leg.realized_pnl))}" style:right="{pnlRight}px">{fmtMoney(num(leg.realized_pnl), p.currency)}</td>
+                    {#each extraColumns as c, k (c.key)}{@render extraCell(undefined, k, false)}{/each}
                   </tr>
                 {/each}
               {/if}
@@ -1178,6 +1229,29 @@
     z-index: 1;
     background: linear-gradient(var(--pin-tint, transparent), var(--pin-tint, transparent)), var(--surface) !important;
     box-shadow: -8px 0 10px -8px rgba(var(--ink-rgb), 0.18);
+  }
+  /* A page's extra columns (ExtraColumn), pinned after Realized P&L: an
+     accent tint under the row's own, and no shadow of their own -- the
+     whole pinned group has Realized P&L's. */
+  th.xcol,
+  td.xcol {
+    background:
+      linear-gradient(var(--pin-tint, transparent), var(--pin-tint, transparent)),
+      linear-gradient(rgba(91, 108, 255, 0.06), rgba(91, 108, 255, 0.06)),
+      var(--surface) !important;
+    box-shadow: none;
+  }
+  th.xcol {
+    color: var(--accent);
+  }
+  td.xcol.strong {
+    font-weight: var(--weight-semibold);
+  }
+  td.xcol.pos {
+    color: var(--up);
+  }
+  td.xcol.neg {
+    color: var(--dn);
   }
   tr.day-row,
   tr.leg-row,

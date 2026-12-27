@@ -16,7 +16,7 @@
    * The width is remembered (posPanelWidth). Below 1100px the body drops to
    * one column, charts first.
    */
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import { fly } from "svelte/transition";
   import PositionDetailView, { TWO_COLUMN_WIDTH } from "./PositionDetailView.svelte";
   import { positionDetailParams, type Position } from "$lib/api";
@@ -30,8 +30,11 @@
     count: number;
     onClose: () => void;
     onStep: (delta: 1 | -1) => void;
+    /** A page's own block above the detail (Positions Simulate: what the
+     *  simulation did to this position). */
+    top?: Snippet<[Position]>;
   }
-  let { position, index, count, onClose, onStep }: Props = $props();
+  let { position, index, count, onClose, onStep, top }: Props = $props();
 
   let panelEl = $state<HTMLElement>();
 
@@ -232,6 +235,7 @@
   </div>
 
   <div class="scroll" bind:this={scrollEl}>
+    {@render top?.(position)}
     <PositionDetailView {position} {columns} />
   </div>
 

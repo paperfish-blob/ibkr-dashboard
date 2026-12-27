@@ -481,8 +481,15 @@ The page shows:
   simulated P&L, the actual one and the difference per phase and per month,
   and Avg R:R as actual → simulated. Its **QQQ phase** switch starts on **As
   drawn today** here, not On the day as on Stats.
-- The positions themselves: by default every resized one, the biggest
-  change first; click a histogram bar or a month to list those instead.
+- The positions themselves, by default every resized one (click a
+  histogram bar or a month to list those instead), in the table from the
+  Positions page: by day, with its search, breadth columns, trading-day
+  gaps and Return and R (in the actual 1R). **Size**, **Simulated** and
+  **Difference** sit after Realized P&L and stay on screen with it when the
+  table scrolls; each day band shows that day's simulated total and
+  difference too. Clicking a ticker opens the side panel, with a
+  **Simulation** box on top: the rules that matched, the size, the quantity
+  before and after, and the actual, simulated and difference.
 
 The year switch, **All / Open only / Closed only** (Closed only by
 default), **Carry-in only** and **Group by** (Entry date by default) work

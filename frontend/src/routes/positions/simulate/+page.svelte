@@ -16,6 +16,9 @@
    * phase and month. The rules are kept in localStorage (simRules) and in
    * the link (lib/simRules rulesParam), with the year, the status, Group by, Carry-in
    * only and the commission setting, so a link opens the same simulation.
+   * The positions at the bottom are in the Positions table (PositionsBrowser)
+   * with Size, Simulated and Difference pinned after Realized P&L, the side
+   * panel opening with what the simulation did to the position.
    * The nav link carries no reset: the rules are the page's work.
    */
   import { onMount } from "svelte";
@@ -34,10 +37,12 @@
   import SimRuleCard from "$lib/components/SimRuleCard.svelte";
   import SimOverlapWarning from "$lib/components/SimOverlapWarning.svelte";
   import SimCumulativeChart from "$lib/components/SimCumulativeChart.svelte";
+  import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
+  import type { ExtraColumn } from "$lib/components/PositionsTable.svelte";
   import type { Position } from "$lib/api";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
-  import { fmtDay, fmtMoney, fmtMoneyWhole, fmtPriceLike, num, toneOf } from "$lib/format";
+  import { fmtMoney, fmtMoneyWhole, fmtPriceLike, fmtQty, num, toneOf } from "$lib/format";
   import { ensureJournal, journal } from "$lib/journal";
   import { breadthLookups } from "$lib/breadth";
   import { changeKey, priceChanges } from "$lib/priceChange";
@@ -395,9 +400,55 @@
       };
     }
     const changed = rows.filter((r) => Math.abs(r.f - 1) > 1e-9);
-    return { title: "Resized positions", rows: [...changed].sort((a, b) => Math.abs(b.sim - b.actual) - Math.abs(a.sim - a.actual)) };
+    return { title: "Resized positions", rows: changed };
   });
-  const LIST_MAX = 200;
+
+  // ── The Positions table view ────────────────────────────────────────────
+  const rowOfPosition = $derived(new Map<Position, SimRow>(rows.map((r) => [r.p, r])));
+  const listedPositions = $derived(listed.rows.map((r) => r.p));
+  const rulesTitle = (r: SimRow) => (r.hit.length ? `${rulesWord(r.hit)}` : "No rule");
+  const sumOf = (ps: Position[], pick: (r: SimRow) => number) =>
+    ps.reduce((a, p) => a + (rowOfPosition.get(p) ? pick(rowOfPosition.get(p)!) : 0), 0);
+  const simColumns = $derived<ExtraColumn[]>([
+    {
+      key: "size",
+      label: "Size",
+      title: "The size the rules give it: their factors multiplied",
+      width: 64,
+      cell: (p) => {
+        const r = rowOfPosition.get(p);
+        return r ? { text: fmtSize(r.f), strong: true, title: rulesTitle(r), tone: isExtreme(r.f) ? "neg" : undefined } : { text: "" };
+      },
+    },
+    {
+      key: "sim",
+      label: "Simulated",
+      title: "Realized P&L at the simulated size",
+      width: 120,
+      cell: (p) => {
+        const r = rowOfPosition.get(p);
+        return r ? { text: fmtMoney(r.sim, currency), tone: toneOf(r.sim), strong: true } : { text: "" };
+      },
+      dayCell: (ps) => {
+        const v = sumOf(ps, (r) => r.sim);
+        return { text: fmtMoney(v, currency), tone: toneOf(v), strong: true };
+      },
+    },
+    {
+      key: "diff",
+      label: "Difference",
+      title: "Simulated − actual",
+      width: 112,
+      cell: (p) => {
+        const r = rowOfPosition.get(p);
+        return r ? { text: fmtMoney(r.sim - r.actual, currency), tone: toneOf(r.sim - r.actual) } : { text: "" };
+      },
+      dayCell: (ps) => {
+        const v = sumOf(ps, (r) => r.sim - r.actual);
+        return { text: fmtMoney(v, currency), tone: toneOf(v) };
+      },
+    },
+  ]);
 
   async function handleRefresh() {
     refreshing = true;
@@ -415,6 +466,44 @@
 </script>
 
 <svelte:head><title>Positions Simulate · IBKR Realized P&L</title></svelte:head>
+
+{#snippet simPanel(p: Position)}
+  {@const r = rowOfPosition.get(p)}
+  <div class="sim-box">
+    <div class="sim-head">Simulation</div>
+    {#if !r}
+      <div class="sim-none">Not in this simulation: the page's year, status or carry-ins leave it out.</div>
+    {:else}
+      <div class="sim-rules">
+        {#if r.hit.length}
+          {#each r.hit as h (h)}
+            {@const chips = cards[h]?.chips ?? []}
+            <span class="sim-rule">
+              <span class="dot" style:background={COLORS[h % COLORS.length].fill}></span>
+              Rule {h + 1}
+              <span class="sim-rule-what">{chips.length ? chips.map((c) => c.label).join(" · ") : "every position"}</span>
+              <b>{fmtSize(factors[h])}</b>
+            </span>
+          {/each}
+        {:else}
+          <span class="sim-none">No rule matches it, so it keeps its size.</span>
+        {/if}
+      </div>
+      <dl class="sim-grid">
+        <dt>Size</dt>
+        <dd class:x={isExtreme(r.f)}><b>{fmtSize(r.f)}</b></dd>
+        <dt>Quantity</dt>
+        <dd>{fmtQty(num(p.quantity))} → {fmtQty(num(p.quantity) * r.f)}</dd>
+        <dt>Actual P&amp;L</dt>
+        <dd class={toneOf(r.actual)}>{fmtMoney(r.actual, currency)}</dd>
+        <dt>Simulated P&amp;L</dt>
+        <dd class={toneOf(r.sim)}><b>{fmtMoney(r.sim, currency)}</b></dd>
+        <dt>Difference</dt>
+        <dd class={toneOf(r.sim - r.actual)}>{fmtMoney(r.sim - r.actual, currency)}</dd>
+      </dl>
+    {/if}
+  </div>
+{/snippet}
 
 <div class="page">
   <PageHeader eyebrow="Round-trip P&amp;L · {what}" title="Positions Simulate" sticky onRefresh={handleRefresh} {refreshing}>
@@ -628,52 +717,44 @@
     />
 
     <div class="gap"></div>
-    <div class="panel">
+    <div class="panel" class:head-only={listed.rows.length > 0}>
       <div class="p-head row">
         <div>
           <div class="p-title">{listed.title} · {listed.rows.length} position{listed.rows.length === 1 ? "" : "s"}</div>
           <div class="p-cap">
             {phasePick || selectedBin !== null
               ? "Picked in a chart above."
-              : "Every position a rule resized, the biggest change first. Click a bar or a month above to list those instead."}
+              : "Every position a rule resized, by day. Click a bar or a month above to list those instead."}
           </div>
         </div>
-        {#if phasePick || selectedBin !== null}
-          <button class="let-go" onclick={() => ((phasePick = null), (selectedBin = null))}>Show resized positions</button>
-        {/if}
+        <div class="p-ctrls">
+          {#if phasePick || selectedBin !== null}
+            <button class="let-go" onclick={() => ((phasePick = null), (selectedBin = null))}>Show resized positions</button>
+          {/if}
+        </div>
       </div>
       {#if listed.rows.length}
-        <div class="table-box">
-          <table class="list">
-            <thead>
-              <tr>
-                <th>Symbol</th><th>Side</th><th>Entry</th><th>Exit</th><th>Rules</th><th class="r">Size</th><th class="r">Actual</th><th
-                  class="r">Simulated</th
-                ><th class="r">Difference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each listed.rows.slice(0, LIST_MAX) as r, k (k)}
-                <tr>
-                  <td class="sym">{r.p.symbol}</td>
-                  <td>{r.p.direction === "long" ? "Long" : "Short"}</td>
-                  <td>{r.p.open_date ? fmtDay(r.p.open_date) : "carry-in"}</td>
-                  <td>{r.p.exit_date ? fmtDay(r.p.exit_date) : "—"}</td>
-                  <td>{r.hit.length ? r.hit.map((h) => h + 1).join(" + ") : "—"}</td>
-                  <td class="r" class:x={isExtreme(r.f)}>{fmtSize(r.f)}</td>
-                  <td class="r {toneOf(r.actual)}">{fmtMoney(r.actual, currency)}</td>
-                  <td class="r {toneOf(r.sim)}">{fmtMoney(r.sim, currency)}</td>
-                  <td class="r {toneOf(r.sim - r.actual)}">{fmtMoney(r.sim - r.actual, currency)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          {#if listed.rows.length > LIST_MAX}<div class="more">and {listed.rows.length - LIST_MAX} more</div>{/if}
+        <div class="view-note">
+          <b>Size</b>, <b>Simulated</b> and <b>Difference</b> are pinned after Realized P&amp;L. Click a ticker for its side
+          panel.
         </div>
       {:else}
         <div class="empty">No positions here.</div>
       {/if}
     </div>
+    {#if listed.rows.length}
+      <div class="table-gap"></div>
+      <PositionsBrowser
+        positions={listedPositions}
+        all={$simPositions.positions}
+        {currency}
+        groupBy={$simGroupBy}
+        showReturn
+        oneR={oneRActual}
+        extraColumns={simColumns}
+        panelTop={simPanel}
+      />
+    {/if}
   {:else}
     <div class="panel-empty">Could not load positions. Check that the backend is running on port 9001.</div>
   {/if}
@@ -861,6 +942,9 @@
     padding: 14px 22px;
     border-bottom: 1px solid var(--border-05);
   }
+  .panel.head-only .p-head {
+    border-bottom: 0;
+  }
   .p-head.row {
     display: flex;
     justify-content: space-between;
@@ -894,9 +978,6 @@
   }
   table.breakdown {
     min-width: 620px;
-  }
-  table.list {
-    min-width: 760px;
   }
   th {
     text-align: left;
@@ -934,9 +1015,6 @@
   tr.total td {
     font-weight: var(--weight-bold);
   }
-  .sym {
-    font-weight: var(--weight-semibold);
-  }
   .x {
     color: var(--dn);
     font-weight: var(--weight-bold);
@@ -950,6 +1028,83 @@
     font-size: var(--text-xs);
     color: var(--dim-55);
   }
+  .p-ctrls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .view-note {
+    padding: 10px 22px 12px;
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+  }
+  .view-note b {
+    color: var(--accent);
+    font-weight: var(--weight-semibold);
+  }
+  .table-gap {
+    height: 10px;
+  }
+  .sim-box {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border: 1px solid rgba(91, 108, 255, 0.22);
+    border-radius: var(--radius-lg);
+    background: rgba(91, 108, 255, 0.06);
+    font-size: var(--text-sm);
+  }
+  .sim-head {
+    margin-bottom: 8px;
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .sim-rules {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .sim-rule {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border: 1px solid rgba(91, 108, 255, 0.22);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+  }
+  .sim-rule-what {
+    font-weight: var(--weight-medium);
+    color: var(--dim-55);
+  }
+  .sim-rule .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+  .sim-none {
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+  }
+  .sim-grid {
+    display: grid;
+    grid-template-columns: max-content auto;
+    gap: 4px 24px;
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .sim-grid dt {
+    color: var(--dim-55);
+  }
+  .sim-grid dd {
+    margin: 0;
+  }
   .let-go {
     padding: 5px 10px;
     border: 1px solid var(--border-12);
@@ -961,7 +1116,6 @@
     font-weight: var(--weight-semibold);
     cursor: pointer;
   }
-  .more,
   .empty {
     padding: 10px 22px 14px;
     font-size: var(--text-xs);

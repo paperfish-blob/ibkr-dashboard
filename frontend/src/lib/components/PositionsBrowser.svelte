@@ -8,7 +8,8 @@
    * box (symbol, journal tags, note) narrows the table and the panel's
    * previous/next only, not the page around it.
    */
-  import PositionsTable, { groupPositionsByDay } from "./PositionsTable.svelte";
+  import type { Snippet } from "svelte";
+  import PositionsTable, { groupPositionsByDay, type ExtraColumn } from "./PositionsTable.svelte";
   import PositionSidePanel from "./PositionSidePanel.svelte";
   import { findPositionByParams, positionDetailParams, type Position } from "$lib/api";
   import { positions as allPositions } from "$lib/stores";
@@ -29,8 +30,21 @@
      *  row a filter has hidden. Defaults to the shared positions store; the
      *  Positions page passes its own response, which it loads instead. */
     all?: Position[];
+    /** Columns after Realized P&L, pinned with it (see PositionsTable). */
+    extraColumns?: ExtraColumn[];
+    /** A block above the side panel's detail (see PositionSidePanel). */
+    panelTop?: Snippet<[Position]>;
   }
-  let { positions, currency = "USD", groupBy = "exit", showReturn = false, oneR = null, all }: Props = $props();
+  let {
+    positions,
+    currency = "USD",
+    groupBy = "exit",
+    showReturn = false,
+    oneR = null,
+    all,
+    extraColumns,
+    panelTop,
+  }: Props = $props();
   const lookup = $derived(all ?? $allPositions?.positions ?? null);
 
   let search = $state("");
@@ -70,6 +84,7 @@
   {groupBy}
   {showReturn}
   {oneR}
+  {extraColumns}
   {search}
   onSearch={(q) => (search = q)}
   onOpen={(p) => (panelKey = keyOf(p))}
@@ -83,5 +98,6 @@
     count={tableOrder.length}
     onClose={() => (panelKey = null)}
     onStep={stepPanel}
+    top={panelTop}
   />
 {/if}

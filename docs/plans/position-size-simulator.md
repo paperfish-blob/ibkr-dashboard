@@ -266,8 +266,9 @@ decided otherwise:
    2 × gross + commission; the rules link round-trips.
 5. The banner turns red at ×4 / ÷4.
 
-The positions list is a plain table, not the Positions table with its side
-panel.
+The positions list is the Positions table (PositionsBrowser) with Size,
+Simulated and Difference pinned after Realized P&L, simulated day totals,
+and a Simulation box at the top of the side panel.
 
 ## Not in this plan
 
