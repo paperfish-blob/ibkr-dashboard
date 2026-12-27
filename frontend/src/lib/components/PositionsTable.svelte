@@ -12,11 +12,12 @@
   }
 
   /** A cell of an extra column: its text, and optionally a tone (pos /
-   *  neg / flat), bold and a tooltip. */
+   *  neg / flat / dim), bold, a grey badge and a tooltip. */
   export interface ExtraCell {
     text: string;
     tone?: string;
     strong?: boolean;
+    badge?: boolean;
     title?: string;
   }
   /** A column a page adds after Realized P&L, pinned with it at the right
@@ -390,7 +391,7 @@
     style:right="{extraRight[k]}px"
     title={cell?.title}
   >
-    {cell?.text ?? ""}
+    {#if cell?.badge}<span class="xbadge">{cell.text}</span>{:else}{cell?.text ?? ""}{/if}
   </td>
 {/snippet}
 
@@ -1252,6 +1253,17 @@
   }
   td.xcol.neg {
     color: var(--dn);
+  }
+  td.xcol.dim {
+    color: var(--dim-45);
+  }
+  .xbadge {
+    padding: 2px 7px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-06);
+    color: var(--dim-70);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
   }
   tr.day-row,
   tr.leg-row,

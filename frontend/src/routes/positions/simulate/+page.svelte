@@ -3,7 +3,9 @@
    * Positions Simulate: what the realized P&L would have been had some
    * positions been sized differently. Each rule picks positions by the
    * Filters popover's conditions and multiplies or divides their quantity
-   * by X; a position several rules match takes their factors multiplied
+   * by X, or excludes them (× 0: never taken, so left out of the simulated
+   * counts, win rate, 1R and Avg R:R rather than counted as $0 trades); a
+   * position several rules match takes their factors multiplied
    * (lib/simulate), and the page warns about it (SimOverlapWarning).
    * Closed positions unless the header's All / Open only / Closed only
    * (simFilter) says otherwise -- an open one counted, and resized, by what
@@ -78,9 +80,11 @@
   import {
     avgRR,
     combos,
+    counted,
     cumulative,
     flipped,
     fmtSize,
+    isExcluded,
     isExtreme,
     maxDrawdown,
     oneROf,
@@ -227,7 +231,12 @@
   const grouped = $derived(combos(rows));
   const overlapCombos = $derived(grouped.list.filter((c) => c.hit.length > 1));
   const tA = $derived(tally(rows.map((r) => r.actual)));
-  const tS = $derived(tally(rows.map((r) => r.sim)));
+  /** The simulated side counts what wasn't excluded. */
+  const countedRows = $derived(counted(rows));
+  const tS = $derived(tally(countedRows.map((r) => r.sim)));
+  const excludedRows = $derived(rows.filter((r) => isExcluded(r.f)));
+  const excludedActual = $derived(excludedRows.reduce((a, r) => a + r.actual, 0));
+  const anyExcludeRule = $derived(rules.some((r) => r.mode === "e"));
   const resized = $derived(rows.filter((r) => Math.abs(r.f - 1) > 1e-9).length);
   const diff = $derived(tS.pnl - tA.pnl);
   const diffPct = $derived(tA.pnl ? (diff / Math.abs(tA.pnl)) * 100 : null);
@@ -259,10 +268,16 @@
     const wrA = rate(tA);
     const wrS = rate(tS);
     const wr = risk("Win rate", wrA, wrS, (v) => `${Math.round(v * 100)}%`, true);
-    if (wrA !== null && wrS !== null)
-      wr.change = flips.length
-        ? `${wrS >= wrA ? "+" : "−"}${Math.abs(Math.round((wrS - wrA) * 1000) / 10)} pts · ${flips.length} flipped with fixed commissions`
-        : "No change: no win or loss flips";
+    if (wrA !== null && wrS !== null) {
+      const why = [
+        ...(excludedRows.length ? [`${tA.wins} of ${tA.n} → ${tS.wins} of ${tS.n}`] : []),
+        ...(flips.length ? [`${flips.length} flipped with fixed commissions`] : []),
+      ];
+      const pts = Math.round((wrS - wrA) * 1000) / 10;
+      wr.change = !why.length
+        ? "No change: no win or loss flips"
+        : `${pts === 0 ? "No change" : `${pts > 0 ? "+" : "−"}${Math.abs(pts)} pts`} · ${why.join(" · ")}`;
+    }
     return [
       risk("Max drawdown", maxDrawdown(series.map((p) => p.actual)), maxDrawdown(series.map((p) => p.sim)), plain, false),
       risk("Peak capital at work", capital.actual, capital.sim, plain, false),
@@ -290,14 +305,24 @@
         if (j === i) return [];
         const both = g.filter((row) => row.hit.includes(j)).length;
         const ff = factors[i] * factors[j];
-        return both ? [{ text: `${both} also match Rule ${j + 1}, so they're ${fmtSize(ff)}`, extreme: isExtreme(ff) }] : [];
+        return both
+          ? [
+              {
+                text: `${both} also match Rule ${j + 1}, so they're ${isExcluded(ff) ? "excluded" : fmtSize(ff)}`,
+                extreme: isExtreme(ff),
+                excluded: isExcluded(ff),
+              },
+            ]
+          : [];
       });
       const note =
         waiting[i] ||
         (Math.abs(factors[i] - 1) < 1e-9
           ? "X is 1, so this rule changes nothing."
           : !hasConditions(r.filters)
-            ? "No conditions: it resizes every position, on top of the other rules."
+            ? rules[i].mode === "e"
+              ? "No conditions: it excludes every position."
+              : "No conditions: it resizes every position, on top of the other rules."
             : g.length === 0
               ? "No positions match this rule."
               : "");
@@ -342,7 +367,7 @@
           c.hit.length > 1 ? "var(--amber)" : COLORS[c.hit[0] % COLORS.length].fill,
           c.rows,
           fmtSize(c.f),
-          c.hit.length > 1 ? (isExtreme(c.f) ? "red" : "amber") : "",
+          c.hit.length > 1 && !isExcluded(c.f) ? (isExtreme(c.f) ? "red" : "amber") : "",
         ),
       ),
       line("Not resized", "var(--border-18)", grouped.rest, "×1", ""),
@@ -357,7 +382,9 @@
   const rowOfCopy = $derived(new Map<Position, SimRow>(copies.map((c, k) => [c, rows[k]])));
   const oneRActual = $derived(oneROf(tA));
   const oneRSim = $derived($simRUnit === "actual" ? oneRActual : oneROf(tS));
-  const rItems = $derived<ReturnItem[]>(oneRSim ? copies.map((c, k) => ({ p: c, v: rows[k].sim / oneRSim })) : []);
+  const rItems = $derived<ReturnItem[]>(
+    oneRSim ? copies.flatMap((c, k) => (isExcluded(rows[k].f) ? [] : [{ p: c, v: rows[k].sim / oneRSim }])) : [],
+  );
   const rBase = $derived<ReturnItem[]>(oneRActual ? rows.map((r) => ({ p: r.p, v: r.actual / oneRActual })) : []);
   const oneRNote = $derived(
     oneRActual === null
@@ -402,6 +429,7 @@
     const changed = rows.filter((r) => Math.abs(r.f - 1) > 1e-9);
     return { title: "Resized positions", rows: changed };
   });
+  const listedOut = $derived(listed.rows.filter((r) => isExcluded(r.f)).length);
 
   // ── The Positions table view ────────────────────────────────────────────
   const rowOfPosition = $derived(new Map<Position, SimRow>(rows.map((r) => [r.p, r])));
@@ -417,7 +445,9 @@
       width: 64,
       cell: (p) => {
         const r = rowOfPosition.get(p);
-        return r ? { text: fmtSize(r.f), strong: true, title: rulesTitle(r), tone: isExtreme(r.f) ? "neg" : undefined } : { text: "" };
+        if (!r) return { text: "" };
+        if (isExcluded(r.f)) return { text: "Excluded", badge: true, title: rulesTitle(r) };
+        return { text: fmtSize(r.f), strong: true, title: rulesTitle(r), tone: isExtreme(r.f) ? "neg" : undefined };
       },
     },
     {
@@ -427,7 +457,10 @@
       width: 120,
       cell: (p) => {
         const r = rowOfPosition.get(p);
-        return r ? { text: fmtMoney(r.sim, currency), tone: toneOf(r.sim), strong: true } : { text: "" };
+        if (!r) return { text: "" };
+        return isExcluded(r.f)
+          ? { text: fmtMoney(0, currency), tone: "dim", title: "Excluded: never taken" }
+          : { text: fmtMoney(r.sim, currency), tone: toneOf(r.sim), strong: true };
       },
       dayCell: (ps) => {
         const v = sumOf(ps, (r) => r.sim);
@@ -493,7 +526,7 @@
         <dt>Size</dt>
         <dd class:x={isExtreme(r.f)}><b>{fmtSize(r.f)}</b></dd>
         <dt>Quantity</dt>
-        <dd>{fmtQty(num(p.quantity))} → {fmtQty(num(p.quantity) * r.f)}</dd>
+        <dd>{fmtQty(num(p.quantity))} → {isExcluded(r.f) ? "0, never taken" : fmtQty(num(p.quantity) * r.f)}</dd>
         <dt>Actual P&amp;L</dt>
         <dd class={toneOf(r.actual)}>{fmtMoney(r.actual, currency)}</dd>
         <dt>Simulated P&amp;L</dt>
@@ -581,7 +614,7 @@
       </div>
 
       <div class="results">
-        <SimOverlapWarning combos={overlapCombos} {currency} dayOf={(r) => dateOf(r.p)} />
+        <SimOverlapWarning combos={overlapCombos} {currency} {factors} dayOf={(r) => dateOf(r.p)} />
 
         <div class="kpis">
           <div class="kpi">
@@ -592,7 +625,9 @@
           <div class="kpi sim">
             <div class="k-label">Simulated realized</div>
             <div class="k-val {toneOf(tS.pnl)}">{fmtMoney(tS.pnl, currency)}</div>
-            <div class="k-sub">with the rules on the left</div>
+            <div class="k-sub">
+              {excludedRows.length ? `${tS.n} counted, with the rules on the left` : "with the rules on the left"}
+            </div>
           </div>
           <div class="kpi">
             <div class="k-label">Difference</div>
@@ -601,11 +636,25 @@
               {diffPct === null ? "—" : `${diffPct >= 0 ? "+" : "−"}${Math.abs(Math.round(diffPct * 10) / 10)}%`} on actual
             </div>
           </div>
-          <div class="kpi">
-            <div class="k-label">Resized</div>
-            <div class="k-val">{resized} <small>of {rows.length}</small></div>
-            <div class="k-sub">positions a rule changed</div>
-          </div>
+          {#if anyExcludeRule}
+            <div class="kpi">
+              <div class="k-label">Excluded</div>
+              <div class="k-val">{excludedRows.length} <small>of {rows.length}</small></div>
+              <div class="k-sub">
+                {#if excludedRows.length}
+                  <span class={toneOf(excludedActual)}>{fmtMoney(excludedActual, currency)}</span> actual left out
+                {:else}
+                  no position left out
+                {/if}
+              </div>
+            </div>
+          {:else}
+            <div class="kpi">
+              <div class="k-label">Resized</div>
+              <div class="k-val">{resized} <small>of {rows.length}</small></div>
+              <div class="k-sub">positions a rule changed</div>
+            </div>
+          {/if}
         </div>
         <div class="carry">
           {#if $simCarryInOnly}
@@ -708,6 +757,7 @@
     <PhaseMonthly
       positions={copies}
       actualOf={(p) => actualOfCopy.get(p) ?? 0}
+      excludedOf={(p) => isExcluded(rowOfCopy.get(p)?.f ?? 1)}
       view={$simPhaseView}
       onView={(v) => simPhaseView.set(v)}
       groupBy={$simGroupBy}
@@ -720,11 +770,15 @@
     <div class="panel" class:head-only={listed.rows.length > 0}>
       <div class="p-head row">
         <div>
-          <div class="p-title">{listed.title} · {listed.rows.length} position{listed.rows.length === 1 ? "" : "s"}</div>
+          <div class="p-title">
+            {listed.title} · {listed.rows.length} position{listed.rows.length === 1 ? "" : "s"}{listedOut ? `, ${listedOut} excluded` : ""}
+          </div>
           <div class="p-cap">
             {phasePick || selectedBin !== null
               ? "Picked in a chart above."
-              : "Every position a rule resized, by day. Click a bar or a month above to list those instead."}
+              : anyExcludeRule
+                ? "Every position a rule resized or excluded, by day. Excluded ones stay listed, so you can see what was cut."
+                : "Every position a rule resized, by day. Click a bar or a month above to list those instead."}
           </div>
         </div>
         <div class="p-ctrls">

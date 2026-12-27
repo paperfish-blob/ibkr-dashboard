@@ -4,9 +4,12 @@
  *
  * A rule picks positions (its conditions are the Filters popover's, matched
  * by lib/positionFilters applyPositionFilters on the page) and resizes them:
- * × X or ÷ X on every leg's quantity. A position takes the product of the
- * factors of every rule it matches -- × 2 and × 1.5 make × 3 -- so rule
- * order never matters. Prices stay as they were, so the P&L before
+ * × X or ÷ X on every leg's quantity, or Exclude, × 0: the trade never
+ * taken. A position takes the product of the factors of every rule it
+ * matches -- × 2 and × 1.5 make × 3, and anything with an Exclude is 0 --
+ * so rule order never matters. An excluded position's P&L and commission
+ * are 0, and it drops out of the simulated side's counts (win rate, 1R,
+ * Avg R:R) rather than counting as a $0 trade. Prices stay as they were, so the P&L before
  * commission scales by the factor; the commission, already inside
  * realized_pnl (negative), either scales with it or stays what was paid.
  *
@@ -17,28 +20,34 @@ import type { Position } from "$lib/api";
 import { num } from "$lib/format";
 import { entryCost } from "$lib/positionReturn";
 
-export type SizeMode = "x" | "d";
+export type SizeMode = "x" | "d" | "e";
 export const X_MIN = 1;
 export const X_MAX = 5;
 export const X_STEP = 0.25;
 export const X_PRESETS = [1.5, 2, 3];
 
-/** A rule's factor: × X, or ÷ X. */
-export const factorOf = (mode: SizeMode, x: number): number => (mode === "x" ? x : 1 / x);
+/** A rule's factor: × X, ÷ X, or 0 for Exclude. */
+export const factorOf = (mode: SizeMode, x: number): number => (mode === "e" ? 0 : mode === "x" ? x : 1 / x);
+
+/** A size of 0: left out of the simulation. */
+export const isExcluded = (f: number): boolean => f === 0;
 
 /** A combined size of × 4 or more, or ÷ 4 or less -- two rules stacking,
- *  the case most likely to be a mistake. */
-export const isExtreme = (f: number): boolean => f >= 4 - 1e-9 || f <= 0.25 + 1e-9;
+ *  the case most likely to be a mistake. Not an exclusion: that's meant. */
+export const isExtreme = (f: number): boolean => f > 0 && (f >= 4 - 1e-9 || f <= 0.25 + 1e-9);
 
-/** "×3", "÷1.33", "×1". */
+/** "×3", "÷1.33", "×1", "Excluded". */
 export function fmtSize(f: number): string {
+  if (isExcluded(f)) return "Excluded";
   const r = (v: number) => String(Math.round(v * 100) / 100);
   return f >= 1 - 1e-9 ? `×${r(f)}` : `÷${r(1 / f)}`;
 }
 
 /** One position's realized P&L resized by `f`. `commission` is the one it
- *  paid, negative and already inside `pnl`. */
+ *  paid, negative and already inside `pnl`. Excluded (`f` 0): 0, the
+ *  commission too, since a trade not taken pays none. */
 export function resizedPnl(pnl: number, commission: number, f: number, commissionsScale: boolean): number {
+  if (isExcluded(f)) return 0;
   return commissionsScale ? f * pnl : f * (pnl - commission) + commission;
 }
 
@@ -196,5 +205,10 @@ export function peakCapital(rows: SimRow[], today = new Date().toISOString().sli
 }
 
 /** Positions whose resizing turned a win into a loss or back -- only
- *  possible while commissions stay fixed. */
-export const flipped = (rows: SimRow[]): SimRow[] => rows.filter((r) => r.actual > 0 !== r.sim > 0 && r.actual !== 0);
+ *  possible while commissions stay fixed. An excluded one isn't flipped:
+ *  it's gone. */
+export const flipped = (rows: SimRow[]): SimRow[] =>
+  rows.filter((r) => !isExcluded(r.f) && r.actual > 0 !== r.sim > 0 && r.actual !== 0);
+
+/** The rows the simulated side counts: every one but the excluded. */
+export const counted = (rows: SimRow[]): SimRow[] => rows.filter((r) => !isExcluded(r.f));

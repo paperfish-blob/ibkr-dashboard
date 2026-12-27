@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * One Positions Simulate rule: its conditions (the Filters popover, edited
-   * in place, and a chip per condition set), × or ÷ X, and what it matches
+   * in place, and a chip per condition set), × or ÷ X or Exclude, and what it matches
    * -- every position it matches, whatever the other rules match, with the
    * ones that also match another rule called out, since their sizes
    * multiply. Holds no state: every change goes back through a callback.
@@ -29,8 +29,9 @@
     winRate: string;
     actual: number;
     alone: number;
-    /** "8 also match Rule 2, so they're ×3", red when that size is extreme. */
-    overlaps: { text: string; extreme: boolean }[];
+    /** "8 also match Rule 2, so they're ×3", red when that size is
+     *  extreme, grey when another rule excludes them. */
+    overlaps: { text: string; extreme: boolean; excluded?: boolean }[];
     /** Why it changes nothing, or what it's waiting for. */
     note?: string;
     currency?: string;
@@ -39,6 +40,7 @@
     $props();
 
   const sign = $derived(mode === "x" ? "×" : "÷");
+  const excluding = $derived(mode === "e");
   const f = $derived(factorOf(mode, x));
   const whole = (v: number) => fmtMoneyWhole(v, currency);
   const fmtX = (v: number) => String(Math.round(v * 100) / 100);
@@ -67,14 +69,23 @@
   <div class="sec">
     <div class="label">Resize quantity</div>
     <div class="size">
-      <span class="seg" role="group" aria-label="Multiply or divide">
+      <span class="seg" role="group" aria-label="Multiply, divide or exclude">
         <button class:on={mode === "x"} aria-pressed={mode === "x"} onclick={() => onMode("x")}>× X</button>
         <button class:on={mode === "d"} aria-pressed={mode === "d"} onclick={() => onMode("d")}>÷ X</button>
+        <button class:on={excluding} aria-pressed={excluding} onclick={() => onMode("e")}>Exclude</button>
       </span>
-      {#each X_PRESETS as v (v)}
-        <button class="preset" class:on={x === v} onclick={() => onX(v)}>{sign}{v}</button>
-      {/each}
+      {#if !excluding}
+        {#each X_PRESETS as v (v)}
+          <button class="preset" class:on={x === v} onclick={() => onX(v)}>{sign}{v}</button>
+        {/each}
+      {/if}
     </div>
+    {#if excluding}
+      <div class="excl">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M3.8 3.8l8.4 8.4" /></svg>
+        <span>Left out of the simulation: as if these trades were never taken. P&amp;L and commission become $0.</span>
+      </div>
+    {:else}
     <div class="slider">
       <label for="sim-x-{no}">X</label>
       <input
@@ -88,16 +99,24 @@
       />
       <span class="xval">{sign}{fmtX(x)} = {f.toFixed(2)}× size</span>
     </div>
+    {/if}
   </div>
 
   <div class="foot">
     <div><b>{n}</b> position{n === 1 ? "" : "s"} match · {winRate} win rate</div>
-    <div>
-      On its own: <span class={toneOf(actual)}>{whole(actual)}</span> →
-      <b class={toneOf(alone)}>{whole(alone)}</b>
-    </div>
+    {#if excluding}
+      <div>
+        Excluded: <b>{n}</b> position{n === 1 ? "" : "s"}, actual <span class={toneOf(actual)}>{whole(actual)}</span> ·
+        <b class={toneOf(-actual)}>{whole(-actual)}</b> to the total
+      </div>
+    {:else}
+      <div>
+        On its own: <span class={toneOf(actual)}>{whole(actual)}</span> →
+        <b class={toneOf(alone)}>{whole(alone)}</b>
+      </div>
+    {/if}
     {#each overlaps as o (o.text)}
-      <div class="overlap" class:extreme={o.extreme}>
+      <div class="overlap" class:extreme={o.extreme} class:out={o.excluded}>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>{o.text}
       </div>
     {/each}
@@ -258,6 +277,27 @@
     color: var(--text);
     font-variant-numeric: tabular-nums;
   }
+  .excl {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 9px 10px;
+    border: 1px solid var(--border-08);
+    border-radius: var(--radius-sm);
+    background: var(--surface-04);
+    font-size: var(--text-xs);
+    color: var(--dim-70);
+    line-height: 1.45;
+  }
+  .excl svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-top: 1px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+  }
   .foot {
     border-top: 1px solid var(--border-05);
     padding-top: 10px;
@@ -280,6 +320,9 @@
     align-items: baseline;
     gap: 6px;
     color: var(--amber);
+  }
+  .overlap.out {
+    color: var(--dim-55);
   }
   .overlap.extreme {
     color: var(--dn);

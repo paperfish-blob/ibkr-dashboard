@@ -270,6 +270,16 @@ The positions list is the Positions table (PositionsBrowser) with Size,
 Simulated and Difference pinned after Realized P&L, simulated day totals,
 and a Simulation box at the top of the side panel.
 
+## Exclude
+
+A rule's size can also be **Exclude**: × 0, the trades never taken. It
+wins any overlap (anything × 0 is 0); the banner says so and is grey when
+every overlap excludes. An excluded position's P&L and commission are $0
+and it drops out of the simulated counts (win rate, Avg R:R, 1R, the R
+histogram, the phase cards), not counted as a $0 trade; the actual side
+keeps it. The Excluded tile replaces Resized while an Exclude rule is on,
+and the table keeps excluded positions listed with Excluded as their size.
+
 ## Not in this plan
 
 - Finding the best X automatically (a sweep over X). Total P&L is linear in X

@@ -87,6 +87,10 @@
      *  gives each one's actual P&L. The cards and months then show actual
      *  and the difference beside it, and Avg R:R as actual → simulated. */
     actualOf?: (p: ModPosition) => number;
+    /** Positions Simulate: whether a position is excluded -- counted in
+     *  the actual figures, left out of the simulated ones (positions, win
+     *  rate, Avg R:R), not counted as a $0 trade. */
+    excludedOf?: (p: ModPosition) => boolean;
   }
   let {
     positions,
@@ -98,6 +102,7 @@
     selected = null,
     onSelect,
     actualOf,
+    excludedOf,
   }: Props = $props();
   const compare = $derived(!!actualOf);
   const monthWord = $derived(groupBy === "entry" ? "bought" : "sold");
@@ -115,6 +120,8 @@
     pnl: number;
     /** The actual P&L, when comparing (else the same as pnl). */
     apnl: number;
+    /** Excluded from the simulation: in the actual figures only. */
+    out: boolean;
   }
   const rows = $derived.by((): Row[] => {
     const q = $qqqAtEntry;
@@ -125,7 +132,7 @@
       const month = monthOf(p, groupBy);
       if (key && month) {
         const pnl = num(p.realized_pnl);
-        out.push({ p, key, month, pnl, apnl: actualOf ? actualOf(p) : pnl });
+        out.push({ p, key, month, pnl, apnl: actualOf ? actualOf(p) : pnl, out: excludedOf?.(p) ?? false });
       }
     }
     return out;
@@ -190,7 +197,10 @@
   const phases = $derived(MARKET_PHASES.zones.filter((z) => rows.some((r) => r.key === z.key)));
 
   interface Tally {
+    /** Positions counted: the simulated side's, when comparing. */
     n: number;
+    /** Every position, excluded ones too (the actual side's). */
+    an: number;
     wins: number;
     pnl: number;
     /** Dollars won by the winners, and lost by the losers (positive). */
@@ -205,16 +215,8 @@
     aLossSum: number;
   }
   function tally(list: Row[]): Tally {
-    const t: Tally = { n: list.length, wins: 0, pnl: 0, winSum: 0, losses: 0, lossSum: 0, apnl: 0, aWins: 0, aWinSum: 0, aLosses: 0, aLossSum: 0 };
+    const t: Tally = { n: 0, an: list.length, wins: 0, pnl: 0, winSum: 0, losses: 0, lossSum: 0, apnl: 0, aWins: 0, aWinSum: 0, aLosses: 0, aLossSum: 0 };
     for (const r of list) {
-      t.pnl += r.pnl;
-      if (r.pnl > 0) {
-        t.wins++;
-        t.winSum += r.pnl;
-      } else if (r.pnl < 0) {
-        t.losses++;
-        t.lossSum -= r.pnl;
-      }
       t.apnl += r.apnl;
       if (r.apnl > 0) {
         t.aWins++;
@@ -222,6 +224,16 @@
       } else if (r.apnl < 0) {
         t.aLosses++;
         t.aLossSum -= r.apnl;
+      }
+      if (r.out) continue;
+      t.n++;
+      t.pnl += r.pnl;
+      if (r.pnl > 0) {
+        t.wins++;
+        t.winSum += r.pnl;
+      } else if (r.pnl < 0) {
+        t.losses++;
+        t.lossSum -= r.pnl;
       }
     }
     return t;
@@ -368,11 +380,11 @@
               class:gap={months.gapBefore.has(m.month)}
               class:sel={isSel(m.month)}
               class:dim={!!selected && selected.phase === phase && !isSel(m.month)}
-              disabled={!m.n}
+              disabled={!m.an}
               aria-label="{fmtMonthLong(m.month)}: {m.n} positions, {whole(m.pnl)}"
               aria-pressed={isSel(m.month)}
-              onpointerenter={(e) => m.n && show(e, i)}
-              onfocus={(e) => m.n && show(e, i)}
+              onpointerenter={(e) => m.an && show(e, i)}
+              onfocus={(e) => m.an && show(e, i)}
               onblur={hide}
               onclick={() => onSelect?.(isSel(m.month) ? null : { phase, month: m.month })}
             >
@@ -387,7 +399,7 @@
                   <i class="bar neg" style:height="max({-m.pnl * extent.per}px, 2px)"></i>
                   <em class="neg">{whole(m.pnl)}</em>
                 {:else if !m.n}
-                  <span class="none">none</span>
+                  <span class="none">{m.an ? "excluded" : "none"}</span>
                 {/if}
               </span>
             </button>
@@ -411,8 +423,8 @@
           {#if compare}
             <span class="row-k line" title="The month's realized P&amp;L as it was">Actual</span>
             {#each perMonth as m (m.month)}
-              <span class="cell line money" class:gap={months.gapBefore.has(m.month)} class:nil={!m.n} class:pos={m.apnl > 0} class:neg={m.apnl < 0}
-                >{m.n ? whole(m.apnl) : "—"}</span
+              <span class="cell line money" class:gap={months.gapBefore.has(m.month)} class:nil={!m.an} class:pos={m.apnl > 0} class:neg={m.apnl < 0}
+                >{m.an ? whole(m.apnl) : "—"}</span
               >
             {/each}
             <span class="row-k line" title="Simulated − actual">Difference</span>
@@ -420,9 +432,9 @@
               <span
                 class="cell line money"
                 class:gap={months.gapBefore.has(m.month)}
-                class:nil={!m.n}
+                class:nil={!m.an}
                 class:pos={m.pnl - m.apnl > 0.005}
-                class:neg={m.pnl - m.apnl < -0.005}>{m.n ? whole(m.pnl - m.apnl) : "—"}</span
+                class:neg={m.pnl - m.apnl < -0.005}>{m.an ? whole(m.pnl - m.apnl) : "—"}</span
               >
             {/each}
           {/if}
@@ -475,7 +487,9 @@
     <div class="tip" role="tooltip" style:left="{tip.left}px" style:bottom="{tip.bottom}px" style:width="{TIP_W}px">
       <div class="t-head">{fmtMonthLong(tipMonth.month)} · {phaseName}</div>
       <div class="t-sub">Phase {viewWords[view]}</div>
-      <div class="t-row"><span>Positions</span><b>{tipMonth.n}</b></div>
+      <div class="t-row">
+        <span>Positions</span><b>{tipMonth.n}{#if tipMonth.an > tipMonth.n}<span class="t-dim"> · {tipMonth.an - tipMonth.n} excluded</span>{/if}</b>
+      </div>
       <div class="t-row">
         <span>Won · {tipMonth.wins} position{tipMonth.wins === 1 ? "" : "s"}</span><b class="pos">{fmtMoney(tipMonth.winSum, currency)}</b>
       </div>
@@ -493,7 +507,7 @@
         <div class="t-row"><span>Actual P&amp;L</span><b class={toneOf(tipMonth.apnl)}>{fmtMoney(tipMonth.apnl, currency)}</b></div>
       {/if}
       <div class="t-row">
-        <span>Per position</span><b class={toneOf(tipMonth.pnl)}>{fmtMoney(tipMonth.pnl / tipMonth.n, currency)}</b>
+        <span>Per position</span><b class={toneOf(tipMonth.pnl)}>{tipMonth.n ? fmtMoney(tipMonth.pnl / tipMonth.n, currency) : "—"}</b>
       </div>
       <div class="t-foot">{isSel(tipMonth.month) ? "Click to let go" : "Click to list them below"}</div>
     </div>
@@ -501,6 +515,10 @@
 </div>
 
 <style>
+  .t-dim {
+    font-weight: var(--weight-medium);
+    color: var(--dim-55);
+  }
   .panel {
     background: var(--surface);
     border: 1px solid var(--border-05);

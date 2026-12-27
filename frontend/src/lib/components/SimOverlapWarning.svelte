@@ -3,11 +3,13 @@
    * Positions Simulate's warning for positions that match more than one
    * rule: their sizes multiply, which is easy to miss. One pill per
    * combination with its combined size and count; red once any reaches
-   * × 4 or more, or ÷ 4 or less (lib/simulate isExtreme). "Show them" lists
-   * the positions. Nothing shows without an overlap.
+   * × 4 or more, or ÷ 4 or less (lib/simulate isExtreme). A combination
+   * with an Exclude rule is excluded whatever the others say; the banner is
+   * grey when every overlap is one of those. "Show them" lists the
+   * positions. Nothing shows without an overlap.
    */
   import { fmtDay, fmtMoney, toneOf } from "$lib/format";
-  import { fmtSize, isExtreme, type Combo, type SimRow } from "$lib/simulate";
+  import { fmtSize, isExcluded, isExtreme, type Combo, type SimRow } from "$lib/simulate";
 
   interface Props {
     /** The combinations of two rules or more. */
@@ -15,32 +17,52 @@
     currency?: string;
     /** The day each position is listed by (the page's Group by). */
     dayOf: (r: SimRow) => string | null;
+    /** Each rule's own factor, to spell out "×2 and Excluded". */
+    factors: number[];
   }
-  let { combos, currency = "USD", dayOf }: Props = $props();
+  let { combos, currency = "USD", dayOf, factors }: Props = $props();
 
   let open = $state(false);
   const rows = $derived(combos.flatMap((c) => c.rows));
   const red = $derived(combos.some((c) => isExtreme(c.f)));
+  const anyOut = $derived(combos.some((c) => isExcluded(c.f)));
+  const allOut = $derived(combos.length > 0 && combos.every((c) => isExcluded(c.f)));
   const rulesWord = (hit: number[]) => `Rules ${hit.map((i) => i + 1).join(" + ")}`;
   const SHOWN = 30;
 </script>
 
 {#if rows.length}
-  <div class="warn" class:red role="status">
+  <div class="warn" class:red class:grey={allOut && !red} role="status">
     <div class="top">
       <div class="title">
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>
-        {rows.length} position{rows.length === 1 ? " matches" : "s match"} more than one rule. Their sizes multiply.
+        {#if allOut}
+          {rows.length} position{rows.length === 1 ? " matches" : "s match"} an Exclude rule and another rule. The exclude wins.
+        {:else}
+          {rows.length} position{rows.length === 1 ? " matches" : "s match"} more than one rule. Their sizes multiply.
+        {/if}
       </div>
       <button class="toggle" aria-expanded={open} onclick={() => (open = !open)}>{open ? "Hide them" : "Show them"}</button>
     </div>
     <div class="pills">
       {#each combos as c (c.hit.join("+"))}
         <span class="pill" class:extreme={isExtreme(c.f)}>
-          {rulesWord(c.hit)} give <b>{fmtSize(c.f)}</b> · {c.rows.length} position{c.rows.length === 1 ? "" : "s"}
+          {#if isExcluded(c.f)}
+            {rulesWord(c.hit)}: {c.hit.map((h) => fmtSize(factors[h] ?? 1)).join(" and ")} → <b>excluded</b> · {c.rows.length} position{c.rows
+              .length === 1
+              ? ""
+              : "s"}
+          {:else}
+            {rulesWord(c.hit)} give <b>{fmtSize(c.f)}</b> · {c.rows.length} position{c.rows.length === 1 ? "" : "s"}
+          {/if}
         </span>
       {/each}
     </div>
+    {#if anyOut}
+      <div class="out-note">
+        Anything × 0 is 0, so a position an Exclude rule matches is left out whatever the other rules say.
+      </div>
+    {/if}
     {#if red}
       <div class="extreme-note">
         A combined size of ×4 or more, or ÷4 or less, is usually two rules stacking by mistake. Check those rules before
@@ -83,6 +105,11 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .warn.grey {
+    --tone: var(--text);
+    background: var(--surface-04);
+    border-color: var(--border-12);
   }
   .warn.red {
     --tone: var(--dn);
@@ -146,6 +173,10 @@
   .extreme-note {
     font-size: var(--text-xs);
     color: var(--dn);
+  }
+  .out-note {
+    font-size: var(--text-xs);
+    color: var(--dim-70);
   }
   .list {
     background: var(--surface);

@@ -53,7 +53,8 @@ export function readRules(raw: unknown): SimRule[] {
     let id = typeof r.id === "number" && Number.isInteger(r.id) && r.id > 0 ? r.id : 1;
     while (used.has(id)) id++;
     used.add(id);
-    out.push({ id, mode: r.mode === "d" ? "d" : "x", x: clampX(r.x), filters: ruleFilters(r.filters) });
+    const mode: SizeMode = r.mode === "d" || r.mode === "e" ? r.mode : "x";
+    out.push({ id, mode, x: clampX(r.x), filters: ruleFilters(r.filters) });
   }
   return out;
 }
@@ -122,9 +123,9 @@ export function ruleStores(rule: SimRule): PositionFilterStores {
 
 // ── The page's link ───────────────────────────────────────────────────────
 
-/** The rules for the link's `rules=`: each as its size ("x=2" or "d=1.5")
- *  and its filters' own link parameters, the rules joined by ";". The
- *  caller encodes it. */
+/** The rules for the link's `rules=`: each as its size ("x=2", "d=1.5", or
+ *  "e=2" for Exclude, keeping the X it goes back to) and its filters' own
+ *  link parameters, the rules joined by ";". The caller encodes it. */
 export function rulesParam(rules: SimRule[]): string {
   return rules
     .map((r) => [`${r.mode}=${r.x}`, ...filterParams({ ...r.filters, pnl: ANY_PNL })].join("&"))
@@ -137,7 +138,7 @@ export function parseRulesParam(s: string | null): SimRule[] | null {
   const out: SimRule[] = [];
   for (const part of s.split(";").slice(0, MAX_RULES)) {
     const qs = new URLSearchParams(part);
-    const mode: SizeMode = qs.has("d") ? "d" : "x";
+    const mode: SizeMode = qs.has("e") ? "e" : qs.has("d") ? "d" : "x";
     const rule: SimRule = { id: out.length + 1, mode, x: clampX(qs.get(mode)), filters: ruleFilters({}) };
     applyFilterParams(qs, ruleStores(rule));
     rule.filters = ruleFilters(rule.filters);

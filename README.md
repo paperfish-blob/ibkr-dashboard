@@ -435,7 +435,8 @@ groups by.
 Each **rule** is a set of conditions from the Positions **Filters** popover
 (ABV/50, ABV/200, price change, side, tags, dates and so on, but not
 Realized P&L), and a size: **× X** buys X times the quantity, **÷ X** a
-1/X share of it, X from 1 to 5. Every position the rule matches gets
+1/X share of it, X from 1 to 5, and **Exclude** leaves the positions out,
+as if those trades were never taken. Every position the rule matches gets
 that size; the rest stay as they were. The page then shows your realized
 P&L, risk and stats as they would have been. Up to 5 rules; a new page
 starts with one, ABV/50 50–100% at ×2. The page remembers the rules, and
@@ -447,6 +448,18 @@ they go into the link too, so a link opens the same simulation.
   which rules overlap, at what combined size and on how many positions
   (**Show them** lists them), and each rule's card says it too. It turns red
   when a combination reaches ×4 or more, or ÷4 or less.
+- **Exclude** is × 0, so it wins any overlap: a position an Exclude rule
+  matches is left out whatever the other rules say. The banner says so, and
+  is grey when every overlap is one of those. An excluded position's P&L
+  and commission are $0, with either commission setting: a trade not taken
+  pays none. It's left out of the simulated side's counts rather than
+  counted as a $0 trade, so the simulated win rate, Avg R:R, 1R, the R
+  histogram and the phase cards are worked out without it; the actual side
+  keeps every position. With an Exclude rule on, the **Excluded** tile
+  (how many, and their actual P&L) takes the place of Resized, and the
+  Win rate tile shows the counts, e.g. "3 of 4 → 2 of 3". In the
+  table an excluded position stays listed, with **Excluded** as its size
+  and $0 simulated; in the link it's `e=` with the X it goes back to.
 - **Commissions** — **Scale with size** (the default): the whole P&L,
   commission included, is multiplied, as if a bigger order paid
   proportionally more. **Stay fixed**: only the P&L before commission is
