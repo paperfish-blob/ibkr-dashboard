@@ -414,6 +414,10 @@ export const UNTAGGED = "untagged";
  * - pnl: realized P&L -- winners or losers, within a $ range.
  * - journalTags: journal tag ids, keeping positions with any of them; or
  *   just [UNTAGGED], keeping those with no tags.
+ * - qqqPhases: QQQ's market phase on the entry day (lib/qqqAtEntry), as
+ *   MARKET_PHASES zone keys or "none" (no phase), keeping positions entered
+ *   in any of them; empty filters nothing. qqqPhaseView: the phase as it
+ *   looked on the day ("then") or as drawn today ("drawn").
  * Read them through filterValues(), which makes the stored JSON safe.
  */
 export interface PositionFilterStores {
@@ -428,6 +432,8 @@ export interface PositionFilterStores {
   changeRules: Writable<ChangeRule[]>;
   pnl: Writable<PnlFilter>;
   journalTags: Writable<string[]>;
+  qqqPhases: Writable<string[]>;
+  qqqPhaseView: Writable<StatsPhaseView>;
 }
 function positionFilterStores(prefix: string): PositionFilterStores {
   return {
@@ -442,6 +448,8 @@ function positionFilterStores(prefix: string): PositionFilterStores {
     changeRules: persisted<ChangeRule[]>(`${prefix}.changeRules`, []),
     pnl: persisted<PnlFilter>(`${prefix}.pnl`, ANY_PNL),
     journalTags: persisted<string[]>(`${prefix}.journalTags`, []),
+    qqqPhases: persisted<string[]>(`${prefix}.qqqPhases`, []),
+    qqqPhaseView: persisted<StatsPhaseView>(`${prefix}.qqqPhaseView`, "then"),
   };
 }
 /** The Positions page's filters. */

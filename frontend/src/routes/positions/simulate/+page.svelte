@@ -107,6 +107,7 @@
     rulesParam,
     usesBreadth,
     usesChanges,
+    usesQqq,
     type SimRule,
   } from "$lib/simRules";
 
@@ -204,13 +205,20 @@
   });
 
   // ── Matching ────────────────────────────────────────────────────────────
-  const ctx = $derived<FilterContext>({ dateOf, breadth: $breadthLookups, changes: $priceChanges, journal: $journal });
+  const ctx = $derived<FilterContext>({
+    dateOf,
+    breadth: $breadthLookups,
+    changes: $priceChanges,
+    journal: $journal,
+    qqq: $qqqAtEntry,
+  });
   const outcomes = $derived(rules.map((r) => applyPositionFilters(pool, r.filters, ctx)));
 
   /** What a rule still waits for before it can be judged -- until then it
    *  matches nothing, rather than every position. */
   function waitingFor(r: SimRule): string {
     if (usesBreadth(r.filters) && !$breadthLookups.ok) return "Waiting for the breadth readings…";
+    if (usesQqq(r.filters) && !$qqqAtEntry.ok) return "Waiting for QQQ's market phases…";
     if (usesChanges(r.filters)) {
       const tables = $priceChanges.tables;
       const pending = pool.some(

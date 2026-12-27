@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { BreadthRange, ChangeRule, PnlFilter, PosSide } from "$lib/stores";
+  import type { BreadthRange, ChangeRule, PnlFilter, PosSide, StatsPhaseView } from "$lib/stores";
   import type { JournalGroup } from "$lib/api";
 
   /** The breadth-at-entry section's data -- left out when the breadth
@@ -54,6 +54,18 @@
     onChange: (next: string[]) => void;
   }
 
+  /** The QQQ market phase section's data (see QqqPhaseFilter) -- left out
+   *  until QQQ loads. */
+  export interface PhaseFilterProps {
+    /** Picked phase keys (lib/positionFilters PHASE_KEYS); empty: any. */
+    value: string[];
+    view: StatsPhaseView;
+    /** Phase key -> how many positions the other filters leave were
+     *  entered in it. */
+    counts: Map<string, number>;
+    onChange: (keys: string[], view: StatsPhaseView) => void;
+  }
+
   /** The filters themselves -- what lib/positionFilters' filterControls
    *  builds from a page's stores. */
   export interface PositionFilterControls {
@@ -68,6 +80,7 @@
     journal?: JournalFilterProps;
     breadth?: BreadthFilterProps;
     priceChange?: PriceChangeFilterProps;
+    phase?: PhaseFilterProps;
   }
 </script>
 
@@ -76,7 +89,8 @@
    * Consolidated "Filters" popover -- date range, side (long/short), asset
    * category, realized P&L (see RealizedPnlFilter), journal tags (see
    * JournalTagFilter), breadth at entry (ABV/50, ABV/200; see BreadthRangeFilter)
-   * and price change before entry (see PriceChangeFilter) together behind
+   * price change before entry (see PriceChangeFilter) and QQQ's market phase
+   * at entry (see QqqPhaseFilter) together behind
    * one pill with a count badge, rather than each as its own control. Used
    * by the Positions page's toolbar and Positions Overview's Monthly P&L
    * card, each with its own state (lib/positionFilters). On the Positions
@@ -93,6 +107,7 @@
   import PriceChangeFilter from "./PriceChangeFilter.svelte";
   import RealizedPnlFilter from "./RealizedPnlFilter.svelte";
   import JournalTagFilter from "./JournalTagFilter.svelte";
+  import QqqPhaseFilter from "./QqqPhaseFilter.svelte";
 
 
   interface Props extends PositionFilterControls {
@@ -118,6 +133,7 @@
     journal,
     breadth,
     priceChange,
+    phase,
   }: Props = $props();
 
   let open = $state(false);
@@ -128,7 +144,8 @@
       (pnl && !isAnyPnl(pnl.value) ? 1 : 0) +
       (journal && journal.value.length > 0 ? 1 : 0) +
       (breadth && !(isAnyBreadth(breadth.abv50) && isAnyBreadth(breadth.abv200)) ? 1 : 0) +
-      (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0),
+      (priceChange?.rules.some(isChangeRuleOn) ? 1 : 0) +
+      (phase && phase.value.length > 0 ? 1 : 0),
   );
 
   // One column per kind of filter -- when, breadth at entry, price change
@@ -168,6 +185,7 @@
     breadth?.onChange(50, ANY_BREADTH, false);
     breadth?.onChange(200, ANY_BREADTH, false);
     priceChange?.onChange([]);
+    phase?.onChange([], "then");
   }
   const values50 = $derived(breadth?.values.map((v) => v[0]) ?? []);
   const values200 = $derived(breadth?.values.map((v) => v[1]) ?? []);
@@ -218,7 +236,7 @@
   $effect(() => {
     if (!open) return;
     void [dateFrom, dateTo, side, activeCategories, matchCount, activeCount, pnl?.value, journal?.value,
-      breadth?.abv50, breadth?.abv200, breadth?.not50, breadth?.not200, priceChange?.rules];
+      breadth?.abv50, breadth?.abv200, breadth?.not50, breadth?.not200, priceChange?.rules, phase?.value];
     tick().then(fit);
   });
 
@@ -273,6 +291,17 @@
         untagged={journal.untagged}
         onChange={journal.onChange}
       />
+    </div>
+  {/if}
+{/snippet}
+
+<!-- In the last column: under price change when it's shown, else under
+     breadth, else under the basics. -->
+{#snippet phaseSection()}
+  {#if phase}
+    <div class="sec">
+      {@render secHead("QQQ market phase at entry", null, phase.value.length > 0, () => phase.onChange([], "then"))}
+      <QqqPhaseFilter value={phase.value} view={phase.view} counts={phase.counts} onChange={phase.onChange} />
     </div>
   {/if}
 {/snippet}
@@ -351,6 +380,7 @@
       {/if}
 
       {#if !breadth}{@render journalSection()}{/if}
+      {#if !breadth && !priceChange}{@render phaseSection()}{/if}
 
       </div>
 
@@ -382,6 +412,7 @@
           </div>
         </div>
         {@render journalSection()}
+        {#if !priceChange}{@render phaseSection()}{/if}
         </div>
       {/if}
 
@@ -402,6 +433,7 @@
             onChange={priceChange.onChange}
           />
         </div>
+        {@render phaseSection()}
         </div>
       {/if}
       </div>

@@ -305,6 +305,34 @@ time in the cell (there's no separate Time column), and the day rows
 keep the long form. On a narrower screen the table scrolls sideways, and
 Realized P&L stays pinned at its right edge.
 
+### Filtering by QQQ phase
+
+The Filters popover has a **QQQ market phase at entry** section, under
+Price change before entry. It's on Positions, the Overview's Monthly P&L
+card, Positions Stats and each Positions Simulate rule.
+
+- **On the day** (the default) uses the phase as it looked when you
+  bought. **As drawn today** uses today's chart instead. That is
+  hindsight, because later moves redraw the phases, so its hint is amber
+  and its chip reads "QQQ phase (as drawn): …".
+- A bar shows how the positions the other filters keep split across the
+  phases. Each phase's chip shows its count; a phase with none is greyed
+  out.
+- Picking phases keeps positions entered in any of them. **Quick** picks a
+  whole kind of move at once: Up moves (Strong uptrend, Uptrend, Rally
+  below MA 200), Sideways, or Down moves (Pullback, Correction, Downtrend,
+  Crash).
+- **No phase** is a carry-in (no entry day) or a day before QQQ has 200
+  closes.
+- It filters by the entry day, whatever Group by is set to. Like breadth,
+  it waits for QQQ's bars to load before it filters anything.
+- In a link it's `qqqPhase=strongUp,up`, or `qqqPhase=drawn:sideways` for
+  As drawn today.
+
+For example, over the 563 closed positions without carry-ins, Strong
+uptrend and Uptrend on the day keep 456 of them. Sideways as drawn today
+keeps 204.
+
 ## Searching the Positions table
 
 The box in the middle of the Positions table's top row looks in each

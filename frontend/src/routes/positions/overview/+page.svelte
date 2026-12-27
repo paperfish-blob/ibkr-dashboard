@@ -31,6 +31,7 @@
   import MonthlyPnL from "$lib/components/MonthlyPnL.svelte";
   import AdvancedFilters from "$lib/components/AdvancedFilters.svelte";
   import FilterChips from "$lib/components/FilterChips.svelte";
+  import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { breadthLookups, BREADTH_MAS } from "$lib/breadth";
   import { priceChanges } from "$lib/priceChange";
   import {
@@ -318,6 +319,7 @@
       breadth: $breadthLookups,
       changes: $priceChanges,
       journal: $journal,
+      qqq: $qqqAtEntry,
     }),
   );
   /** The card's positions once a filter is set, or null while none is. */

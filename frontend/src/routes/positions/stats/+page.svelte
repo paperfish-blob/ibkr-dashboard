@@ -160,6 +160,7 @@
       breadth: $breadthLookups,
       changes: $priceChanges,
       journal: $journal,
+      qqq: $qqqAtEntry,
     }),
   );
   const shown = $derived.by(() => {

@@ -77,6 +77,7 @@ export function hasConditions(f: PositionFilterValues): boolean {
     !isAnyBreadth(f.abv50) ||
     !isAnyBreadth(f.abv200) ||
     f.changeRules.some(isChangeRuleOn) ||
+    f.qqqPhases.length > 0 ||
     !isAnyPnl(f.pnl)
   );
 }
@@ -84,6 +85,7 @@ export function hasConditions(f: PositionFilterValues): boolean {
 /** What a rule needs loaded before it can be judged. */
 export const usesBreadth = (f: PositionFilterValues): boolean => !isAnyBreadth(f.abv50) || !isAnyBreadth(f.abv200);
 export const usesChanges = (f: PositionFilterValues): boolean => f.changeRules.some(isChangeRuleOn);
+export const usesQqq = (f: PositionFilterValues): boolean => f.qqqPhases.length > 0;
 
 /**
  * The popover's stores for one rule: each writes straight into
@@ -118,6 +120,8 @@ export function ruleStores(rule: SimRule): PositionFilterStores {
     changeRules: field("changeRules"),
     pnl: field("pnl"),
     journalTags: field("journalTags"),
+    qqqPhases: field("qqqPhases"),
+    qqqPhaseView: field("qqqPhaseView"),
   };
 }
 
