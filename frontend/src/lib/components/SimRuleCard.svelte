@@ -4,7 +4,7 @@
    * in place, and a chip per condition set), × or ÷ X or Exclude, and what it matches
    * -- every position it matches, whatever the other rules match, with the
    * ones that also match another rule called out, since their sizes
-   * multiply. Holds no state: every change goes back through a callback.
+   * multiply. Off, it folds to one line: its conditions and size. Holds no state: every change goes back through a callback.
    */
   import AdvancedFilters, { type PositionFilterControls } from "./AdvancedFilters.svelte";
   import { fmtMoneyWhole, toneOf } from "$lib/format";
@@ -15,6 +15,8 @@
     no: number;
     /** The rule's colour, and a darker one for text. */
     color: { fill: string; ink: string };
+    on: boolean;
+    onToggle: () => void;
     mode: SizeMode;
     x: number;
     onMode: (mode: SizeMode) => void;
@@ -39,22 +41,38 @@
     note?: string;
     currency?: string;
   }
-  let { no, color, mode, x, onMode, onX, onRemove, filters, chips, hindsight = false, n, winRate, actual, alone, overlaps, note, currency = "USD" }: Props =
+  let { no, color, on, onToggle, mode, x, onMode, onX, onRemove, filters, chips, hindsight = false, n, winRate, actual, alone, overlaps, note, currency = "USD" }: Props =
     $props();
 
   const sign = $derived(mode === "x" ? "×" : "÷");
   const excluding = $derived(mode === "e");
   const f = $derived(factorOf(mode, x));
   const whole = (v: number) => fmtMoneyWhole(v, currency);
+  const summary = $derived(
+    [...(chips.length ? chips.map((c) => c.label) : ["Every position"]), excluding ? "Exclude" : `${sign}${Math.round(x * 100) / 100}`].join(" · "),
+  );
   const fmtX = (v: number) => String(Math.round(v * 100) / 100);
 </script>
 
-<div class="card" class:idle={n === 0} style:--rule={color.fill} style:--rule-ink={color.ink}>
+<div class="card" class:idle={on && n === 0} class:off={!on} style:--rule={color.fill} style:--rule-ink={color.ink}>
   <div class="head">
-    <span class="name"><i></i>Rule {no}{#if hindsight}<span class="hind"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>Hindsight</span>{/if}</span>
+    <span class="name"><i></i>Rule {no}{#if on && hindsight}<span class="hind"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>Hindsight</span>{/if}</span>
+    {#if !on}
+      <span class="sum" title={summary}>{summary}</span>
+      <span class="off-tag">Off</span>
+    {/if}
+    <button
+      class="switch"
+      role="switch"
+      aria-checked={on}
+      aria-label="Apply rule {no}"
+      title={on ? "Turn this rule off" : "Turn this rule on"}
+      onclick={onToggle}><i></i></button
+    >
     <button class="rm" onclick={onRemove} aria-label="Remove rule {no}" title="Remove this rule">×</button>
   </div>
 
+  {#if on}
   <div class="sec">
     <div class="label">When</div>
     <div class="when">
@@ -130,6 +148,7 @@
     {/each}
     {#if note}<div class="note">{note}</div>{/if}
   </div>
+  {/if}
 </div>
 
 <style>
@@ -148,9 +167,71 @@
   .head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
+  }
+  .switch {
+    flex: none;
+    width: 32px;
+    height: 18px;
+    margin-left: auto;
+    padding: 2px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: var(--dim-35);
+    cursor: pointer;
+  }
+  .switch i {
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--surface);
+    transition: transform 0.12s;
+  }
+  .switch[aria-checked="true"] {
+    background: var(--accent);
+  }
+  .switch[aria-checked="true"] i {
+    transform: translateX(14px);
+  }
+  .switch:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .switch i {
+      transition: none;
+    }
+  }
+  .card.off {
+    background: var(--surface-02);
+  }
+  .off .name {
+    color: var(--dim-55);
+  }
+  .off .name i {
+    opacity: 0.4;
+  }
+  .sum {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    color: var(--dim-55);
+  }
+  .off-tag {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-04);
+    color: var(--dim-55);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
   }
   .name {
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: 8px;

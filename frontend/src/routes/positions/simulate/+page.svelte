@@ -205,7 +205,7 @@
   // changes.
   void ensureJournal();
   $effect(() => {
-    for (const r of rules) loadPriceChanges(pool, r.filters.changeRules);
+    for (const r of rules) if (r.on) loadPriceChanges(pool, r.filters.changeRules);
   });
 
   // ── Matching ────────────────────────────────────────────────────────────
@@ -239,9 +239,9 @@
   /** The rules (from 1) that resize by realized P&L; one at × 1 changes
    *  nothing, so the total isn't hindsight. */
   const hindsightRules = $derived(
-    rules.flatMap((r, i) => (usesHindsight(r.filters) && Math.abs(factors[i] - 1) > 1e-9 ? [i + 1] : [])),
+    rules.flatMap((r, i) => (r.on && usesHindsight(r.filters) && Math.abs(factors[i] - 1) > 1e-9 ? [i + 1] : [])),
   );
-  const matchSets = $derived(outcomes.map((o, i) => (waiting[i] ? new Set<Position>() : new Set(o.filtered))));
+  const matchSets = $derived(outcomes.map((o, i) => (!rules[i].on || waiting[i] ? new Set<Position>() : new Set(o.filtered))));
   const rows = $derived(simulateRows(pool, matchSets, factors, $simCommissionsScale));
 
   // ── Totals and risk ─────────────────────────────────────────────────────
@@ -253,7 +253,7 @@
   const tS = $derived(tally(countedRows.map((r) => r.sim)));
   const excludedRows = $derived(rows.filter((r) => isExcluded(r.f)));
   const excludedActual = $derived(excludedRows.reduce((a, r) => a + r.actual, 0));
-  const anyExcludeRule = $derived(rules.some((r) => r.mode === "e"));
+  const anyExcludeRule = $derived(rules.some((r) => r.on && r.mode === "e"));
   const resized = $derived(rows.filter((r) => Math.abs(r.f - 1) > 1e-9).length);
   const diff = $derived(tS.pnl - tA.pnl);
   const diffPct = $derived(tA.pnl ? (diff / Math.abs(tA.pnl)) * 100 : null);
@@ -364,6 +364,12 @@
   );
   function addRule() {
     if (rules.length < MAX_RULES) rules.push(newRule(rules));
+  }
+  const rulesOn = $derived(rules.filter((r) => r.on).length);
+  /** All on, or all off when they already are. */
+  function toggleAll() {
+    const on = rulesOn < rules.length;
+    for (const r of rules) r.on = on;
   }
   function removeRule(i: number) {
     rules.splice(i, 1);
@@ -594,8 +600,10 @@
     <div class="top">
       <div class="rules">
         <div class="rules-head">
-          <span class="h">Rules</span>
-          <span class="hint">Where rules overlap, sizes multiply</span>
+          <span class="h">Rules {#if rules.length}<span class="hint">{rulesOn} of {rules.length} on</span>{/if}</span>
+          {#if rules.length}
+            <button class="all" onclick={toggleAll}>Turn all {rulesOn < rules.length ? "on" : "off"}</button>
+          {/if}
         </div>
         {#each rules as r, i (r.id)}
           {@const c = cards[i]}
@@ -603,6 +611,8 @@
             <SimRuleCard
               no={i + 1}
               color={COLORS[i % COLORS.length]}
+              on={r.on}
+              onToggle={() => (rules[i].on = !rules[i].on)}
               mode={r.mode}
               x={r.x}
               onMode={(m) => setMode(i, m)}
@@ -905,6 +915,7 @@
   .hint,
   .opt-hint {
     font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
     color: var(--dim-55);
   }
   .add {
@@ -930,6 +941,15 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
+  }
+  .all {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    cursor: pointer;
   }
   .kpis {
     display: grid;

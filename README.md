@@ -470,6 +470,11 @@ P&L, risk and stats as they would have been. Up to 5 rules; a new page
 starts with one, ABV/50 50–100% at ×2. The page remembers the rules, and
 they go into the link too, so a link opens the same simulation.
 
+- **On and off.** Each rule has a switch. An off rule folds to one line and
+  resizes nothing: it's left out of the totals, the overlaps and the
+  banners. It keeps its number, conditions and size, still counts towards
+  the 5, and stays off in the link (`off=1`). **Turn all off** / **Turn all
+  on** sits over the rules.
 - **Overlaps multiply.** A position that two rules match gets both sizes:
   ×2 and ×1.5 make ×3, ×2 and ÷2 cancel out. The order of the rules doesn't
   matter. When any position is matched by more than one rule, a banner says

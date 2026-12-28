@@ -291,6 +291,14 @@ rules and the Simulated realized tile says "with hindsight", unless the rule
 is at ×1. The condition is saved with the rule and goes into its link. QQQ
 phase As drawn today is hindsight too, but isn't flagged.
 
+## Turning rules off
+
+Each rule card has a switch. Off, the card folds to one line (conditions and
+size) and the rule matches nothing, so it's out of the totals, overlaps and
+banners; it keeps its number, colour and place in the 5. Saved with the rule
+(`on`; rules saved before this are on) and in the link as `off=1`. The Rules
+heading counts the ones on and turns them all on or off.
+
 ## Not in this plan
 
 - Finding the best X automatically (a sweep over X). Total P&L is linear in X

@@ -15,6 +15,8 @@ import { X_MAX, X_MIN, X_STEP, factorOf, type SizeMode } from "$lib/simulate";
 
 export interface SimRule {
   id: number;
+  /** Off: kept as it is, but applied to nothing. */
+  on: boolean;
   mode: SizeMode;
   x: number;
   /** Which positions it resizes: the popover's filters. One with
@@ -35,7 +37,7 @@ export function clampX(x: unknown): number {
 
 /** The rules a first visit starts with: ABV/50 at 50% or more, × 2. */
 export function defaultRules(): SimRule[] {
-  return [{ id: 1, mode: "x", x: 2, filters: toFilterValues({ abv50: [50, 100] }) }];
+  return [{ id: 1, on: true, mode: "x", x: 2, filters: toFilterValues({ abv50: [50, 100] }) }];
 }
 
 /** Stored rules (JSON from localStorage) made safe; none stored: the
@@ -51,7 +53,7 @@ export function readRules(raw: unknown): SimRule[] {
     while (used.has(id)) id++;
     used.add(id);
     const mode: SizeMode = r.mode === "d" || r.mode === "e" ? r.mode : "x";
-    out.push({ id, mode, x: clampX(r.x), filters: toFilterValues(r.filters) });
+    out.push({ id, on: r.on !== false, mode, x: clampX(r.x), filters: toFilterValues(r.filters) });
   }
   return out;
 }
@@ -60,7 +62,7 @@ export const nextRuleId = (rules: SimRule[]): number => Math.max(0, ...rules.map
 
 /** A new rule after `rules`: no conditions yet, × 2. */
 export function newRule(rules: SimRule[]): SimRule {
-  return { id: nextRuleId(rules), mode: "x", x: 2, filters: toFilterValues({}) };
+  return { id: nextRuleId(rules), on: true, mode: "x", x: 2, filters: toFilterValues({}) };
 }
 
 /** Whether a rule has any condition. One with none matches every position. */
@@ -129,11 +131,11 @@ export function ruleStores(rule: SimRule): PositionFilterStores {
 // ── The page's link ───────────────────────────────────────────────────────
 
 /** The rules for the link's `rules=`: each as its size ("x=2", "d=1.5", or
- *  "e=2" for Exclude, keeping the X it goes back to) and its filters' own
- *  link parameters, the rules joined by ";". The caller encodes it. */
+ *  "e=2" for Exclude, keeping the X it goes back to), "off=1" when it's off, and its filters'
+ *  own link parameters, the rules joined by ";". The caller encodes it. */
 export function rulesParam(rules: SimRule[]): string {
   return rules
-    .map((r) => [`${r.mode}=${r.x}`, ...filterParams(r.filters)].join("&"))
+    .map((r) => [`${r.mode}=${r.x}`, ...(r.on ? [] : ["off=1"]), ...filterParams(r.filters)].join("&"))
     .join(";");
 }
 
@@ -144,7 +146,7 @@ export function parseRulesParam(s: string | null): SimRule[] | null {
   for (const part of s.split(";").slice(0, MAX_RULES)) {
     const qs = new URLSearchParams(part);
     const mode: SizeMode = qs.has("e") ? "e" : qs.has("d") ? "d" : "x";
-    const rule: SimRule = { id: out.length + 1, mode, x: clampX(qs.get(mode)), filters: toFilterValues({}) };
+    const rule: SimRule = { id: out.length + 1, on: qs.get("off") !== "1", mode, x: clampX(qs.get(mode)), filters: toFilterValues({}) };
     applyFilterParams(qs, ruleStores(rule));
     out.push(rule);
   }
