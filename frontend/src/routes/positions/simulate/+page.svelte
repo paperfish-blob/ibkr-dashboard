@@ -9,7 +9,9 @@
    * (lib/simulate), and the page warns about it (SimOverlapWarning).
    * Closed positions unless the header's All / Open only / Closed only
    * (simFilter) says otherwise -- an open one counted, and resized, by what
-   * it has realized so far -- cash left out, Realized P&L never a condition.
+   * it has realized so far -- cash left out. A rule may pick
+   * by Realized P&L, but that is hindsight, and the page warns about it
+   * (SimHindsightWarning).
    *
    * Its own positions feed (simPositions) and settings: Group by and
    * Carry-in only ask the API for carry-ins as Stats does
@@ -38,6 +40,7 @@
   import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
   import SimRuleCard from "$lib/components/SimRuleCard.svelte";
   import SimOverlapWarning from "$lib/components/SimOverlapWarning.svelte";
+  import SimHindsightWarning from "$lib/components/SimHindsightWarning.svelte";
   import SimCumulativeChart from "$lib/components/SimCumulativeChart.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import type { ExtraColumn } from "$lib/components/PositionsTable.svelte";
@@ -107,6 +110,7 @@
     rulesParam,
     usesBreadth,
     usesChanges,
+    usesHindsight,
     usesQqq,
     type SimRule,
   } from "$lib/simRules";
@@ -232,6 +236,11 @@
   }
   const waiting = $derived(rules.map(waitingFor));
   const factors = $derived(rules.map(ruleFactor));
+  /** The rules (from 1) that resize by realized P&L; one at × 1 changes
+   *  nothing, so the total isn't hindsight. */
+  const hindsightRules = $derived(
+    rules.flatMap((r, i) => (usesHindsight(r.filters) && Math.abs(factors[i] - 1) > 1e-9 ? [i + 1] : [])),
+  );
   const matchSets = $derived(outcomes.map((o, i) => (waiting[i] ? new Set<Position>() : new Set(o.filtered))));
   const rows = $derived(simulateRows(pool, matchSets, factors, $simCommissionsScale));
 
@@ -336,7 +345,13 @@
               : "");
       return {
         id: r.id,
-        filters: { ...controls, pnl: undefined, categories, matchCount: outcomes[i].filtered.length },
+        filters: {
+          ...controls,
+          pnl: controls.pnl && { ...controls.pnl, warning: "Uses hindsight: you only know this after the trade closes." },
+          categories,
+          matchCount: outcomes[i].filtered.length,
+        },
+        hindsight: usesHindsight(r.filters),
         chips: filterChips(stores, r.filters, $breadthLookups.ok, $journal?.groups),
         n: g.length,
         winRate: t.n ? `${Math.round((t.wins / t.n) * 100)}%` : "—",
@@ -595,6 +610,7 @@
               onRemove={() => removeRule(i)}
               filters={c.filters}
               chips={c.chips}
+              hindsight={c.hindsight}
               n={c.n}
               winRate={c.winRate}
               actual={c.actual}
@@ -622,6 +638,7 @@
       </div>
 
       <div class="results">
+        <SimHindsightWarning rules={hindsightRules} />
         <SimOverlapWarning combos={overlapCombos} {currency} {factors} dayOf={(r) => dateOf(r.p)} />
 
         <div class="kpis">
@@ -634,7 +651,8 @@
             <div class="k-label">Simulated realized</div>
             <div class="k-val {toneOf(tS.pnl)}">{fmtMoney(tS.pnl, currency)}</div>
             <div class="k-sub">
-              {excludedRows.length ? `${tS.n} counted, with the rules on the left` : "with the rules on the left"}
+              {excludedRows.length ? `${tS.n} counted, ` : ""}{#if hindsightRules.length}<span class="hindsight">with hindsight</span
+                >{:else}with the rules on the left{/if}
             </div>
           </div>
           <div class="kpi">
@@ -666,13 +684,13 @@
         </div>
         <div class="carry">
           {#if $simCarryInOnly}
-            Carry-ins only. No rule can resize them: they have no entry date, so no entry-time readings.
+            Carry-ins only. They have no entry date, so a rule with breadth or price change conditions never matches them.
           {:else if $simGroupBy === "entry"}
             {$simPositions.carry_in_count} carry-in{$simPositions.carry_in_count === 1 ? "" : "s"} left out: they have no entry
             date.
           {:else if carryIns > 0}
-            Includes {carryIns} carry-in{carryIns === 1 ? "" : "s"}, which no rule can resize: no entry date, so no entry-time
-            readings.
+            Includes {carryIns} carry-in{carryIns === 1 ? "" : "s"}. With no entry date, a rule with breadth or price change
+            conditions never matches them.
           {/if}
         </div>
 
@@ -960,6 +978,9 @@
     margin-top: 2px;
     font-size: var(--text-xs);
     color: var(--dim-55);
+  }
+  .hindsight {
+    color: var(--amber);
   }
   .carry {
     font-size: var(--text-xs);

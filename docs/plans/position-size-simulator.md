@@ -85,8 +85,9 @@ entry date, so it can't match breadth or price-change conditions anyway.
   callbacks, so a rule's state can drive it without new stores. That gives
   every condition for free: date range, side, asset category, ABV/50 and
   ABV/200 (with Not), journal tags and price change before entry.
-- **No hindsight.** Realized P&L is hidden as a condition, since you can't
-  size a trade by its outcome. Every other condition is known at entry.
+- **Hindsight.** Realized P&L was hidden as a condition at first, since you
+  can't size a trade by its outcome. It's now allowed, with a warning: see
+  Realized P&L as a condition, below.
 - **Size change.** A × / ÷ switch, X from 1 to 5 in 0.25 steps (slider plus a
   box), with chips for 1.5, 2 and 3. ÷ 1 or × 1 means the rule changes
   nothing; its card says so.
@@ -197,7 +198,7 @@ entry date, so it can't match breadth or price-change conditions anyway.
 | `frontend/src/routes/positions/simulate/+page.svelte` | New page: header, rule cards, headline, chart, table, list |
 | `frontend/src/lib/components/SimRuleCard.svelte` | New: one rule's conditions summary (filter chips), × / ÷ and X, matched count and its overlaps, opens `AdvancedFilters` |
 | `frontend/src/lib/components/SimOverlapWarning.svelte` | New: the overlap banner, its combinations and "Show them" |
-| `frontend/src/lib/components/AdvancedFilters.svelte` | Optional `hide` prop so a rule can hide Realized P&L |
+| `frontend/src/lib/components/AdvancedFilters.svelte` | Optional `warning` on the Realized P&L section, for the hindsight line |
 | `frontend/src/lib/components/ReturnHistogram.svelte` | Reused for R per position. Its `base` outlines already draw a second set of bars; give it an `outlineLabel` ("Actual" instead of "before filtering") and let the page pass a simulated 1R. R unit only here. |
 | `frontend/src/lib/components/PhaseMonthly.svelte` | Reused for the phase section. New optional `actual` prop (the same positions before resizing): when given, cards add the "actual · difference" line and "actual → simulated" Avg R:R, and the month table adds Actual and Difference rows. The page passes the resized copies (`realized_pnl` replaced by the simulated P&L) as `positions`. |
 | `frontend/src/routes/+layout.svelte`, `CommandPalette.svelte` | Nav entry |
@@ -279,6 +280,16 @@ and it drops out of the simulated counts (win rate, Avg R:R, 1R, the R
 histogram, the phase cards), not counted as a $0 trade; the actual side
 keeps it. The Excluded tile replaces Resized while an Exclude rule is on,
 and the table keeps excluded positions listed with Excluded as their size.
+
+## Realized P&L as a condition
+
+A rule can pick positions by realized P&L, to ask what some trades cost
+("without my losses over $250"). It matches on the actual P&L, not the
+simulated one. The popover's section says it uses hindsight; a rule with it
+set gets a Hindsight badge, an amber chip and a line; a banner names those
+rules and the Simulated realized tile says "with hindsight", unless the rule
+is at ×1. The condition is saved with the rule and goes into its link. QQQ
+phase As drawn today is hindsight too, but isn't flagged.
 
 ## Not in this plan
 

@@ -39,6 +39,9 @@
      *  other filters leave. */
     values: (number | null)[];
     onChange: (next: PnlFilter) => void;
+    /** An amber line above the section: Positions Simulate's hindsight
+     *  warning. */
+    warning?: string;
   }
 
   /** The journal tags section's data (see JournalTagFilter) -- left out
@@ -375,6 +378,12 @@
       {#if pnl}
         <div class="sec">
           {@render secHead("Realized P&L", null, !isAnyPnl(pnl.value), () => pnl.onChange(ANY_PNL))}
+          {#if pnl.warning}
+            <div class="sec-warn">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>
+              <span>{pnl.warning}</span>
+            </div>
+          {/if}
           <RealizedPnlFilter value={pnl.value} values={pnl.values} onChange={pnl.onChange} />
         </div>
       {/if}
@@ -588,6 +597,28 @@
     margin-bottom: 8px;
     font-size: var(--text-2xs);
     color: var(--dn);
+  }
+  .sec-warn {
+    display: flex;
+    gap: 7px;
+    margin-bottom: 10px;
+    padding: 8px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--amber-bg);
+    color: var(--amber);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+  }
+  .sec-warn svg {
+    flex: none;
+    width: 13px;
+    height: 13px;
+    margin-top: 1px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+    stroke-linejoin: round;
+    stroke-linecap: round;
   }
   .sec-head {
     display: flex;

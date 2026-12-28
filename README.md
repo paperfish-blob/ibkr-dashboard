@@ -461,8 +461,8 @@ groups by.
 
 **Positions Simulate** in the nav asks: what if you had sized differently?
 Each **rule** is a set of conditions from the Positions **Filters** popover
-(ABV/50, ABV/200, price change, side, tags, dates and so on, but not
-Realized P&L), and a size: **× X** buys X times the quantity, **÷ X** a
+(ABV/50, ABV/200, price change, side, tags, dates, Realized P&L and
+so on), and a size: **× X** buys X times the quantity, **÷ X** a
 1/X share of it, X from 1 to 5, and **Exclude** leaves the positions out,
 as if those trades were never taken. Every position the rule matches gets
 that size; the rest stay as they were. The page then shows your realized
@@ -492,6 +492,11 @@ they go into the link too, so a link opens the same simulation.
   commission included, is multiplied, as if a bigger order paid
   proportionally more. **Stay fixed**: only the P&L before commission is
   multiplied, and each position keeps the commission it paid.
+- **Realized P&L is hindsight.** A rule can pick positions by it (losses
+  over $250, say), always by the actual P&L, whatever the other rules do.
+  You couldn't have sized by it at entry, so the rule gets a **Hindsight**
+  badge, and a banner over the results says to read the difference as what
+  those trades cost or made you, not what a sizing rule would have earned.
 - Quantities aren't rounded to whole shares: ×1.5 of 3 shares is 4.5.
 - A rule that uses breadth or price changes matches nothing until those have
   loaded, rather than everything.
@@ -757,7 +762,7 @@ frontend/
   src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
   src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital
   src/lib/simRules.ts                     its rules: defaults, saving, the rules= link parameter
-  src/lib/components/SimRuleCard.svelte, SimOverlapWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap banner, chart
+  src/lib/components/SimRuleCard.svelte, SimOverlapWarning.svelte, SimHindsightWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap and hindsight banners, chart
   src/lib/components/ZonePill.svelte      a background zone (MA trend, phase) as a coloured pill
   src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter

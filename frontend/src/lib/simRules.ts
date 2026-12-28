@@ -10,15 +10,15 @@ import {
   toFilterValues,
   type PositionFilterValues,
 } from "$lib/positionFilters";
-import { ANY_PNL, isAnyBreadth, isAnyPnl, isChangeRuleOn, type PositionFilterStores } from "$lib/stores";
+import { isAnyBreadth, isAnyPnl, isChangeRuleOn, type PositionFilterStores } from "$lib/stores";
 import { X_MAX, X_MIN, X_STEP, factorOf, type SizeMode } from "$lib/simulate";
 
 export interface SimRule {
   id: number;
   mode: SizeMode;
   x: number;
-  /** Which positions it resizes: the popover's filters, Realized P&L never
-   *  among them (a size can't depend on how the trade ended). */
+  /** Which positions it resizes: the popover's filters. One with
+   *  Realized P&L set uses hindsight (usesHindsight), and the page says so. */
   filters: PositionFilterValues;
 }
 
@@ -33,12 +33,9 @@ export function clampX(x: unknown): number {
   return Math.min(X_MAX, Math.max(X_MIN, Math.round(v / X_STEP) * X_STEP));
 }
 
-/** A rule's filters made safe, with no Realized P&L. */
-const ruleFilters = (raw: unknown): PositionFilterValues => ({ ...toFilterValues(raw), pnl: ANY_PNL });
-
 /** The rules a first visit starts with: ABV/50 at 50% or more, × 2. */
 export function defaultRules(): SimRule[] {
-  return [{ id: 1, mode: "x", x: 2, filters: ruleFilters({ abv50: [50, 100] }) }];
+  return [{ id: 1, mode: "x", x: 2, filters: toFilterValues({ abv50: [50, 100] }) }];
 }
 
 /** Stored rules (JSON from localStorage) made safe; none stored: the
@@ -54,7 +51,7 @@ export function readRules(raw: unknown): SimRule[] {
     while (used.has(id)) id++;
     used.add(id);
     const mode: SizeMode = r.mode === "d" || r.mode === "e" ? r.mode : "x";
-    out.push({ id, mode, x: clampX(r.x), filters: ruleFilters(r.filters) });
+    out.push({ id, mode, x: clampX(r.x), filters: toFilterValues(r.filters) });
   }
   return out;
 }
@@ -63,7 +60,7 @@ export const nextRuleId = (rules: SimRule[]): number => Math.max(0, ...rules.map
 
 /** A new rule after `rules`: no conditions yet, × 2. */
 export function newRule(rules: SimRule[]): SimRule {
-  return { id: nextRuleId(rules), mode: "x", x: 2, filters: ruleFilters({}) };
+  return { id: nextRuleId(rules), mode: "x", x: 2, filters: toFilterValues({}) };
 }
 
 /** Whether a rule has any condition. One with none matches every position. */
@@ -81,6 +78,10 @@ export function hasConditions(f: PositionFilterValues): boolean {
     !isAnyPnl(f.pnl)
   );
 }
+
+/** Whether a rule picks positions by how they ended, which nobody knows when
+ *  sizing the trade. Only Realized P&L counts here. */
+export const usesHindsight = (f: PositionFilterValues): boolean => !isAnyPnl(f.pnl);
 
 /** What a rule needs loaded before it can be judged. */
 export const usesBreadth = (f: PositionFilterValues): boolean => !isAnyBreadth(f.abv50) || !isAnyBreadth(f.abv200);
@@ -132,7 +133,7 @@ export function ruleStores(rule: SimRule): PositionFilterStores {
  *  link parameters, the rules joined by ";". The caller encodes it. */
 export function rulesParam(rules: SimRule[]): string {
   return rules
-    .map((r) => [`${r.mode}=${r.x}`, ...filterParams({ ...r.filters, pnl: ANY_PNL })].join("&"))
+    .map((r) => [`${r.mode}=${r.x}`, ...filterParams(r.filters)].join("&"))
     .join(";");
 }
 
@@ -143,9 +144,8 @@ export function parseRulesParam(s: string | null): SimRule[] | null {
   for (const part of s.split(";").slice(0, MAX_RULES)) {
     const qs = new URLSearchParams(part);
     const mode: SizeMode = qs.has("e") ? "e" : qs.has("d") ? "d" : "x";
-    const rule: SimRule = { id: out.length + 1, mode, x: clampX(qs.get(mode)), filters: ruleFilters({}) };
+    const rule: SimRule = { id: out.length + 1, mode, x: clampX(qs.get(mode)), filters: toFilterValues({}) };
     applyFilterParams(qs, ruleStores(rule));
-    rule.filters = ruleFilters(rule.filters);
     out.push(rule);
   }
   return out.length ? out : null;
