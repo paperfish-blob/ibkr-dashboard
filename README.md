@@ -502,6 +502,26 @@ they go into the link too, so a link opens the same simulation.
   You couldn't have sized by it at entry, so the rule gets a **Hindsight**
   badge, and a banner over the results says to read the difference as what
   those trades cost or made you, not what a sizing rule would have earned.
+- **Cold streak** (`src/lib/simCold.ts`) sits under the rules and trades
+  smaller after a poor run: "Make new trades 0.5× size when 1 or fewer of my
+  last 10 closed trades won". It's off until you switch it on, and doesn't
+  count towards the 5 rules.
+  - The size is 0.10 to 1.00, typed or picked. Counting by **days** instead
+    of closed trades asks for a win rate over the last 7 to 30 days, and
+    needs at least 5 trades closed in them.
+  - It always runs last. A trade an Exclude rule leaves out doesn't count
+    towards the streak; × and ÷ rules don't matter to it, as they never turn
+    a loss into a win. Its size multiplies with theirs, like any overlap.
+  - It only uses what was known at entry: a trade counts once its last exit
+    has filled, and with fewer closed trades than it looks back on, size
+    stays normal. A win is a realized P&L above $0. Cash and carry-ins don't
+    count.
+  - It looks back over every downloaded year, whatever year is picked.
+  - Its card shows the trades your next entry would be judged by, and the
+    drawdown and P&L without and with it, on top of the other rules.
+  - In the link it's `cold=0.5,1,10` (size, wins, trades) or
+    `cold=0.5,15%,14d` (size, win rate, days). A link with rules and no
+    `cold=` opens with it off.
 - Quantities aren't rounded to whole shares: ×1.5 of 3 shares is 4.5.
 - A rule that uses breadth or price changes matches nothing until those have
   loaded, rather than everything.
@@ -767,7 +787,8 @@ frontend/
   src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
   src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital
   src/lib/simRules.ts                     its rules: defaults, saving, the rules= link parameter
-  src/lib/components/SimRuleCard.svelte, SimOverlapWarning.svelte, SimHindsightWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap and hindsight banners, chart
+  src/lib/simCold.ts                      its cold streak rule: the look-back, saving, the cold= link parameter
+  src/lib/components/SimRuleCard.svelte, SimColdCard.svelte, SimOverlapWarning.svelte, SimHindsightWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap and hindsight banners, chart
   src/lib/components/ZonePill.svelte      a background zone (MA trend, phase) as a coloured pill
   src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter

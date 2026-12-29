@@ -150,6 +150,20 @@ export const simPositionsLoading = simPositionsFeed.loading;
 export const simPositionsError = simPositionsFeed.error;
 export const refreshSimPositions = simPositionsFeed.refresh;
 
+/** Every downloaded year's positions, for Positions Simulate's cold streak
+ *  rule: the trades before an entry can sit in an earlier year than the one
+ *  picked. Loaded only while that rule is on. A failure keeps what's there. */
+export const simHistory = writable<PositionsResponse | null>(null);
+export const simHistoryError = writable<string | null>(null);
+export async function refreshSimHistory(): Promise<void> {
+  try {
+    simHistory.set(await api.positions("all", "exclude"));
+    simHistoryError.set(null);
+  } catch (e) {
+    simHistoryError.set(e instanceof Error ? e.message : "Failed to load every year's positions");
+  }
+}
+
 // ── Preferences ───────────────────────────────────────────────────────────────
 
 export type TxFilter = "all" | "realized" | "opening";
@@ -520,6 +534,8 @@ export const statsGroupBy = persisted<PosGroupBy>("ibkr.posStats.groupBy", "entr
 /** Positions Simulate's rules, as stored: lib/simulate readRules makes
  *  them safe. */
 export const simRules = persisted<unknown>("ibkr.posSim.rules", null);
+/** Its cold streak rule, as stored: lib/simCold readCold makes it safe. */
+export const simCold = persisted<unknown>("ibkr.posSim.cold", null);
 /** Whether a resized position's commission scales with its size (true) or
  *  stays what it paid (lib/simulate). */
 export const simCommissionsScale = persisted<boolean>("ibkr.posSim.commissionsScale", true);

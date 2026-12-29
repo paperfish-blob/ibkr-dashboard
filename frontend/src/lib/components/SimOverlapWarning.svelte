@@ -9,7 +9,7 @@
    * positions. Nothing shows without an overlap.
    */
   import { fmtDay, fmtMoney, toneOf } from "$lib/format";
-  import { fmtSize, isExcluded, isExtreme, type Combo, type SimRow } from "$lib/simulate";
+  import { fmtSize, isExcluded, isExtreme, rulesLabel, type Combo, type SimRow } from "$lib/simulate";
 
   interface Props {
     /** The combinations of two rules or more. */
@@ -19,15 +19,17 @@
     dayOf: (r: SimRow) => string | null;
     /** Each rule's own factor, to spell out "×2 and Excluded". */
     factors: number[];
+    /** The cold streak rule's index in `hit`, after the numbered rules. */
+    coldAt: number;
   }
-  let { combos, currency = "USD", dayOf, factors }: Props = $props();
+  let { combos, currency = "USD", dayOf, factors, coldAt }: Props = $props();
 
   let open = $state(false);
   const rows = $derived(combos.flatMap((c) => c.rows));
   const red = $derived(combos.some((c) => isExtreme(c.f)));
   const anyOut = $derived(combos.some((c) => isExcluded(c.f)));
   const allOut = $derived(combos.length > 0 && combos.every((c) => isExcluded(c.f)));
-  const rulesWord = (hit: number[]) => `Rules ${hit.map((i) => i + 1).join(" + ")}`;
+  const rulesWord = (hit: number[]) => rulesLabel(hit, coldAt);
   const SHOWN = 30;
 </script>
 
@@ -81,7 +83,7 @@
               <tr>
                 <td class="sym">{r.p.symbol}</td>
                 <td>{d ? fmtDay(d) : "—"}</td>
-                <td>{r.hit.map((h) => h + 1).join(" + ")}</td>
+                <td>{r.hit.map((h) => (h === coldAt ? "Cold" : h + 1)).join(" + ")}</td>
                 <td class="r" class:x={isExtreme(r.f)}>{fmtSize(r.f)}</td>
                 <td class="r {toneOf(r.actual)}">{fmtMoney(r.actual, currency)}</td>
                 <td class="r {toneOf(r.sim)}">{fmtMoney(r.sim, currency)}</td>

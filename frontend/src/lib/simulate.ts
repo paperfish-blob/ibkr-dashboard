@@ -78,6 +78,18 @@ export function simulateRows(
   });
 }
 
+/** The cold streak rule's name wherever the rules go by number. In a row's
+ *  `hit` it comes after them all, at index `coldAt` (lib/simCold). */
+export const COLD_NAME = "Cold streak";
+
+/** "Rule 1", "Rules 1 + 2", "Cold streak", "Rule 1 + Cold streak". */
+export function rulesLabel(hit: number[], coldAt: number): string {
+  const nos = hit.filter((h) => h !== coldAt).map((h) => h + 1);
+  const parts = nos.length ? [`${nos.length > 1 ? "Rules" : "Rule"} ${nos.join(" + ")}`] : [];
+  if (hit.includes(coldAt)) parts.push(COLD_NAME);
+  return parts.join(" + ");
+}
+
 /** Positions that matched the same rules -- every row sits in exactly one,
  *  so the combinations add up to the total. */
 export interface Combo {
