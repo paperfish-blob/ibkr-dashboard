@@ -4,19 +4,24 @@
    * in place, and a chip per condition set), × or ÷ X or Exclude, and what it matches
    * -- every position it matches, whatever the other rules match, with the
    * ones that also match another rule called out, since their sizes
-   * multiply. Off, it folds to one line: its conditions and size. Holds no state: every change goes back through a callback.
+   * multiply. Collapsed, only SimRuleHead's summary is left. Off, it can still
+   * be opened and edited. Holds no state: every change goes back through a
+   * callback.
    */
   import AdvancedFilters, { type PositionFilterControls } from "./AdvancedFilters.svelte";
+  import SimRuleHead from "./SimRuleHead.svelte";
   import { fmtMoneyWhole, toneOf } from "$lib/format";
   import { X_MAX, X_MIN, X_PRESETS, X_STEP, factorOf, type SizeMode } from "$lib/simulate";
   import type { FilterChip } from "$lib/positionFilters";
 
   interface Props {
     no: number;
-    /** The rule's colour, and a darker one for text. */
-    color: { fill: string; ink: string };
+    color: { fill: string };
     on: boolean;
     onToggle: () => void;
+    /** Collapsed to its summary. */
+    folded: boolean;
+    onFold: () => void;
     mode: SizeMode;
     x: number;
     onMode: (mode: SizeMode) => void;
@@ -41,38 +46,49 @@
     note?: string;
     currency?: string;
   }
-  let { no, color, on, onToggle, mode, x, onMode, onX, onRemove, filters, chips, hindsight = false, n, winRate, actual, alone, overlaps, note, currency = "USD" }: Props =
+  let { no, color, on, onToggle, folded, onFold, mode, x, onMode, onX, onRemove, filters, chips, hindsight = false, n, winRate, actual, alone, overlaps, note, currency = "USD" }: Props =
     $props();
 
   const sign = $derived(mode === "x" ? "×" : "÷");
   const excluding = $derived(mode === "e");
   const f = $derived(factorOf(mode, x));
   const whole = (v: number) => fmtMoneyWhole(v, currency);
-  const summary = $derived(
-    [...(chips.length ? chips.map((c) => c.label) : ["Every position"]), excluding ? "Exclude" : `${sign}${Math.round(x * 100) / 100}`].join(" · "),
+  const when = $derived(chips.length ? chips.map((c) => c.label).join(" · ") : "Every position");
+  /** The warnings a collapsed card can't spell out. */
+  const warn = $derived(
+    overlaps.length
+      ? {
+          text: overlaps.map((o) => o.text).join(". "),
+          tone: overlaps.some((o) => o.extreme) ? ("red" as const) : overlaps.every((o) => o.excluded) ? ("grey" as const) : ("amber" as const),
+        }
+      : null,
   );
   const fmtX = (v: number) => String(Math.round(v * 100) / 100);
 </script>
 
-<div class="card" class:idle={on && n === 0} class:off={!on} style:--rule={color.fill} style:--rule-ink={color.ink}>
-  <div class="head">
-    <span class="name"><i></i>Rule {no}{#if on && hindsight}<span class="hind"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>Hindsight</span>{/if}</span>
-    {#if !on}
-      <span class="sum" title={summary}>{summary}</span>
-      <span class="off-tag">Off</span>
-    {/if}
-    <button
-      class="switch"
-      role="switch"
-      aria-checked={on}
-      aria-label="Apply rule {no}"
-      title={on ? "Turn this rule off" : "Turn this rule on"}
-      onclick={onToggle}><i></i></button
-    >
-    <button class="rm" onclick={onRemove} aria-label="Remove rule {no}" title="Remove this rule">×</button>
-  </div>
+<div class="card" class:idle={on && n === 0} class:off={!on}>
+  <SimRuleHead
+    name="Rule {no}"
+    color={color.fill}
+    {on}
+    {onToggle}
+    {folded}
+    {onFold}
+    {onRemove}
+    size={excluding ? "Exclude" : `${sign}${fmtX(x)}`}
+    {when}
+    count="{n} match"
+    change={alone - actual}
+    note={n === 0 ? note : ""}
+    {warn}
+    {currency}
+  >
+    {#snippet tags()}
+      {#if on && hindsight}<span class="hind"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>Hindsight</span>{/if}
+    {/snippet}
+  </SimRuleHead>
 
-  {#if on}
+  {#if !folded}
   <div class="sec">
     <div class="label">When</div>
     <div class="when">
@@ -124,6 +140,9 @@
   </div>
 
   <div class="foot">
+    {#if !on}
+    <div>Off, so it changes nothing.</div>
+    {:else}
     <div><b>{n}</b> position{n === 1 ? "" : "s"} match · {winRate} win rate</div>
     {#if excluding}
       <div>
@@ -147,6 +166,7 @@
       </div>
     {/each}
     {#if note}<div class="note">{note}</div>{/if}
+    {/if}
   </div>
   {/if}
 </div>
@@ -164,100 +184,8 @@
   .card.idle {
     opacity: 0.7;
   }
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .switch {
-    flex: none;
-    width: 32px;
-    height: 18px;
-    margin-left: auto;
-    padding: 2px;
-    border: none;
-    border-radius: var(--radius-pill);
-    background: var(--dim-35);
-    cursor: pointer;
-  }
-  .switch i {
-    display: block;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--surface);
-    transition: transform 0.12s;
-  }
-  .switch[aria-checked="true"] {
-    background: var(--accent);
-  }
-  .switch[aria-checked="true"] i {
-    transform: translateX(14px);
-  }
-  .switch:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .switch i {
-      transition: none;
-    }
-  }
   .card.off {
     background: var(--surface-02);
-  }
-  .off .name {
-    color: var(--dim-55);
-  }
-  .off .name i {
-    opacity: 0.4;
-  }
-  .sum {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--text-xs);
-    color: var(--dim-55);
-  }
-  .off-tag {
-    flex: none;
-    padding: 2px 8px;
-    border-radius: var(--radius-pill);
-    background: var(--surface-04);
-    color: var(--dim-55);
-    font-size: var(--text-2xs);
-    font-weight: var(--weight-semibold);
-  }
-  .name {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: var(--text-sm);
-    font-weight: var(--weight-bold);
-  }
-  .name i {
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
-    background: var(--rule);
-  }
-  .rm {
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--dim-55);
-    font-size: 18px;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .rm:hover {
-    background: var(--border-05);
-    color: var(--text);
   }
   .sec {
     display: flex;

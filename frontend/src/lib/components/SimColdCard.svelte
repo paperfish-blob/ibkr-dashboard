@@ -27,6 +27,8 @@
     rule: ColdRule;
     color: string;
     onChange: (change: Partial<ColdRule>) => void;
+    folded: boolean;
+    onFold: () => void;
     /** The form right now, for the next trade; null until the trades load. */
     now: Form | null;
     /** How many positions it resizes. */
@@ -36,7 +38,7 @@
     note?: string;
     currency?: string;
   }
-  let { rule, color, onChange, now, n, effect, note, currency = "USD" }: Props = $props();
+  let { rule, color, onChange, folded, onFold, now, n, effect, note, currency = "USD" }: Props = $props();
   let bad = $state(false);
   const sel = (e: Event) => (e.currentTarget as HTMLSelectElement).value;
 </script>
@@ -46,7 +48,11 @@
   {color}
   on={rule.on}
   onToggle={() => onChange({ on: !rule.on })}
-  summary="{describeCold(rule)} · {rule.size}×"
+  {folded}
+  {onFold}
+  size="{rule.size}×"
+  when={describeCold(rule)}
+  did="cut in size"
   order="After every other rule: trades they leave out don't count towards the streak"
   changed="Trades cut in size"
   {n}

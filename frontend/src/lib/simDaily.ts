@@ -64,10 +64,6 @@ export function parseDailyParam(s: string | null): DailyRule | null {
   return readDaily({ on: true, max: m[1], skip: m[2] === undefined, size: m[2] });
 }
 
-/** "2 new positions a day, skip the rest". */
-export const describeDaily = (r: DailyRule): string =>
-  `${r.max} new position${r.max === 1 ? "" : "s"} a day, ${r.skip ? "skip the rest" : `the rest ${r.size}×`}`;
-
 /** The positions opened each day, in order, less cash, carry-ins and the
  *  excluded. */
 export function byDay(history: Position[], excluded: Set<Position>): Map<string, Position[]> {

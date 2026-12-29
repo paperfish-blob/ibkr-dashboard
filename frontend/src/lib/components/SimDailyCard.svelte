@@ -9,13 +9,15 @@
   import type { Position } from "$lib/api";
   import { fmtDayYear, fmtMoneyWhole, num } from "$lib/format";
   import { SIZES, parseSize } from "$lib/simCold";
-  import { MAXES, MAX_MAX, MAX_MIN, describeDaily, parseMax, type DailyRule } from "$lib/simDaily";
+  import { MAXES, MAX_MAX, MAX_MIN, parseMax, type DailyRule } from "$lib/simDaily";
   import type { LateEffect } from "$lib/simulate";
 
   interface Props {
     rule: DailyRule;
     color: string;
     onChange: (change: Partial<DailyRule>) => void;
+    folded: boolean;
+    onFold: () => void;
     /** The latest day the rule changed, its positions in order. */
     day: { date: string; positions: Position[] } | null;
     /** How many positions it skips or resizes. */
@@ -27,7 +29,7 @@
     note?: string;
     currency?: string;
   }
-  let { rule, color, onChange, day, n, effect, coldNext, note, currency = "USD" }: Props = $props();
+  let { rule, color, onChange, folded, onFold, day, n, effect, coldNext, note, currency = "USD" }: Props = $props();
   let badMax = $state(false);
   let badSize = $state(false);
   const whole = (v: number) => fmtMoneyWhole(v, currency);
@@ -38,7 +40,11 @@
   {color}
   on={rule.on}
   onToggle={() => onChange({ on: !rule.on })}
-  summary={describeDaily(rule)}
+  {folded}
+  {onFold}
+  size={rule.skip ? "Skip" : `${rule.size}×`}
+  when="After my first {rule.max} new position{rule.max === 1 ? "" : "s"} in a day"
+  did={rule.skip ? "skipped" : "cut in size"}
   order="After your own rules, before the cold streak: positions they exclude don't use up a place"
   changed={rule.skip ? "Positions skipped" : "Positions cut in size"}
   {n}

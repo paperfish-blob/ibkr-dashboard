@@ -65,6 +65,23 @@ export function newRule(rules: SimRule[]): SimRule {
   return { id: nextRuleId(rules), on: true, mode: "x", x: 2, filters: toFilterValues({}) };
 }
 
+/** Which cards are collapsed: the rules by position, since a link renumbers
+ *  their ids, and the two that run last. */
+export interface SimFolds {
+  rules: boolean[];
+  daily: boolean;
+  cold: boolean;
+}
+
+/** Stored folds (JSON from localStorage) made safe. One not stored: collapsed
+ *  when the rule is off. */
+export function readFolds(raw: unknown, rules: SimRule[], dailyOn: boolean, coldOn: boolean): SimFolds {
+  const f = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const list: unknown[] = Array.isArray(f.rules) ? f.rules : [];
+  const or = (v: unknown, on: boolean) => (typeof v === "boolean" ? v : !on);
+  return { rules: rules.map((r, i) => or(list[i], r.on)), daily: or(f.daily, dailyOn), cold: or(f.cold, coldOn) };
+}
+
 /** Whether a rule has any condition. One with none matches every position. */
 export function hasConditions(f: PositionFilterValues): boolean {
   return (

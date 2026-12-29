@@ -70,6 +70,7 @@
     simRules,
     simCold,
     simDaily,
+    simFolds,
     simCommissionsScale,
     simGroupBy,
     simCarryInOnly,
@@ -117,6 +118,7 @@
     hasConditions,
     newRule,
     parseRulesParam,
+    readFolds,
     readRules,
     ruleFactor,
     ruleStores,
@@ -125,6 +127,7 @@
     usesChanges,
     usesHindsight,
     usesQqq,
+    type SimFolds,
     type SimRule,
   } from "$lib/simRules";
   import { closedTrades, coldParam, coldPositions, defaultCold, formAt, parseColdParam, readCold, type ColdRule } from "$lib/simCold";
@@ -189,6 +192,12 @@
     return parseDailyParam(qs.get("daily")) ?? (qs.has("rules") ? { ...stored, on: false } : stored);
   }
   let daily = $state<DailyRule>(seedDaily());
+  /** The cards as this browser left them, unless a link brought other rules. */
+  function seedFolds(): SimFolds {
+    const same = rulesParam(readRules(get(simRules))) === rulesParam(rules);
+    return readFolds(same ? get(simFolds) : null, rules, daily.on, cold.on);
+  }
+  let folds = $state<SimFolds>(seedFolds());
   if (browser) {
     const qs = page.url.searchParams;
     const year = qs.get("year");
@@ -205,6 +214,7 @@
   $effect(() => simRules.set($state.snapshot(rules)));
   $effect(() => simCold.set($state.snapshot(cold)));
   $effect(() => simDaily.set($state.snapshot(daily)));
+  $effect(() => simFolds.set($state.snapshot(folds)));
 
   // One-way, settings -> link; never reads the link back, so it can't loop.
   $effect(() => {
@@ -251,7 +261,10 @@
   const history = $derived($simHistory?.positions ?? []);
   const excludeRules = $derived(rules.filter((r) => r.on && r.mode === "e"));
   $effect(() => {
-    for (const r of rules) if (r.on) loadPriceChanges(pool, r.filters.changeRules);
+    // An off rule's too while it's open, for its popover's count.
+    rules.forEach((r, i) => {
+      if (r.on || !folds.rules[i]) loadPriceChanges(pool, r.filters.changeRules);
+    });
     // The last two rules need the Exclude rules judged on every year too.
     if (lateOn) for (const r of excludeRules) if (usesChanges(r.filters)) loadPriceChanges(history, r.filters.changeRules);
   });
@@ -468,16 +481,30 @@
     }),
   );
   function addRule() {
-    if (rules.length < MAX_RULES) rules.push(newRule(rules));
+    if (rules.length >= MAX_RULES) return;
+    folds.rules.push(false);
+    rules.push(newRule(rules));
   }
   const rulesOn = $derived(rules.filter((r) => r.on).length);
   /** All on, or all off when they already are. */
   function toggleAll() {
     const on = rulesOn < rules.length;
-    for (const r of rules) r.on = on;
+    rules.forEach((_, i) => switchRule(i, on));
+  }
+  /** Turning a rule off collapses it too; turning it on leaves it as it is. */
+  function switchRule(i: number, on: boolean) {
+    rules[i].on = on;
+    if (!on) folds.rules[i] = true;
+  }
+  const anyOpen = $derived(!folds.daily || !folds.cold || folds.rules.some((f) => !f));
+  /** Every card collapsed, or every one open when they already are. */
+  function foldAll() {
+    const to = anyOpen;
+    folds = { rules: rules.map(() => to), daily: to, cold: to };
   }
   function removeRule(i: number) {
     rules.splice(i, 1);
+    folds.rules.splice(i, 1);
   }
   function setMode(i: number, mode: SizeMode) {
     rules[i].mode = mode;
@@ -711,9 +738,12 @@
       <div class="rules">
         <div class="rules-head">
           <span class="h">Rules {#if rules.length}<span class="hint">{rulesOn} of {rules.length} on</span>{/if}</span>
-          {#if rules.length}
-            <button class="all" onclick={toggleAll}>Turn all {rulesOn < rules.length ? "on" : "off"}</button>
-          {/if}
+          <span class="alls">
+            <button class="all" onclick={foldAll}>{anyOpen ? "Collapse" : "Expand"} all</button>
+            {#if rules.length}
+              <button class="all" onclick={toggleAll}>Turn all {rulesOn < rules.length ? "on" : "off"}</button>
+            {/if}
+          </span>
         </div>
         {#each rules as r, i (r.id)}
           {@const c = cards[i]}
@@ -722,7 +752,9 @@
               no={i + 1}
               color={COLORS[i % COLORS.length]}
               on={r.on}
-              onToggle={() => (rules[i].on = !rules[i].on)}
+              onToggle={() => switchRule(i, !r.on)}
+              folded={folds.rules[i]}
+              onFold={() => (folds.rules[i] = !folds.rules[i])}
               mode={r.mode}
               x={r.x}
               onMode={(m) => setMode(i, m)}
@@ -747,7 +779,12 @@
         <SimDailyCard
           rule={daily}
           color={DAILY_COLOR}
-          onChange={(c) => Object.assign(daily, c)}
+          onChange={(c) => {
+            Object.assign(daily, c);
+            if (c.on === false) folds.daily = true;
+          }}
+          folded={folds.daily}
+          onFold={() => (folds.daily = !folds.daily)}
           day={dailyDay}
           n={dailySet.size}
           effect={dailyEffect}
@@ -758,7 +795,12 @@
         <SimColdCard
           rule={cold}
           color={COLD_COLOR}
-          onChange={(c) => Object.assign(cold, c)}
+          onChange={(c) => {
+            Object.assign(cold, c);
+            if (c.on === false) folds.cold = true;
+          }}
+          folded={folds.cold}
+          onFold={() => (folds.cold = !folds.cold)}
           now={coldNow}
           n={coldSet.size}
           effect={coldEffect}
@@ -1072,6 +1114,10 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
+  }
+  .alls {
+    display: flex;
+    gap: 14px;
   }
   .all {
     padding: 0;

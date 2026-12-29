@@ -538,6 +538,9 @@ export const simRules = persisted<unknown>("ibkr.posSim.rules", null);
 export const simCold = persisted<unknown>("ibkr.posSim.cold", null);
 /** Its daily limit, as stored: lib/simDaily readDaily makes it safe. */
 export const simDaily = persisted<unknown>("ibkr.posSim.daily", null);
+/** Which of its rule cards are collapsed, as stored: lib/simRules readFolds
+ *  makes it safe. Not in the link. */
+export const simFolds = persisted<unknown>("ibkr.posSim.folds", null);
 /** Whether a resized position's commission scales with its size (true) or
  *  stays what it paid (lib/simulate). */
 export const simCommissionsScale = persisted<boolean>("ibkr.posSim.commissionsScale", true);
