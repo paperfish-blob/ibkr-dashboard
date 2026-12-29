@@ -562,7 +562,11 @@ The page shows:
   own 1R** measures the simulated positions in their own average loss.
 - **By QQQ market phase · per month**, the Positions Stats card, with the
   simulated P&L, the actual one and the difference per phase and per month,
-  and Avg R:R as actual → simulated. Its **QQQ phase** switch starts on **As
+  and Avg R:R as actual → simulated. In the monthly bars the solid bar is
+  simulated and the dashed outline actual (a white dashed line inside a bar
+  that outgrew it); the stretch between them is striped green where the
+  simulation did better and red where it did worse, and hovering a month
+  says by how much. Its **QQQ phase** switch starts on **As
   drawn today** here, not On the day as on Stats.
 - The positions themselves, by default every resized one (click a
   histogram bar or a month to list those instead), in the table from the

@@ -63,6 +63,11 @@
    * month is that day's. Positions with no phase -- a carry-in under Entry
    * date, or a day before QQQ's MA 200 -- are left out and counted.
    * Clicking a month picks it (onSelect); clicking it again lets go.
+   *
+   * Comparing with the actual P&L (`actualOf`), each bar is the simulated
+   * month, a dashed outline the actual one, and the stretch between them is
+   * striped green where the simulation did better and red where it did
+   * worse. The amount is in the tooltip, and the table under the bars.
    */
   import SegToggle from "./SegToggle.svelte";
   import ZonePill from "./ZonePill.svelte";
@@ -276,13 +281,34 @@
     for (const key of [null, ...phases.map((z) => z.key)]) {
       const list = ofPhase(key);
       for (const month of months.list) {
-        const v = tally(list.filter((r) => r.month === month)).pnl;
-        if (v > up) up = v;
-        if (-v > dn) dn = -v;
+        const t = tally(list.filter((r) => r.month === month));
+        // The outlines have to fit too, when comparing.
+        for (const v of compare ? [t.pnl, t.apnl] : [t.pnl]) {
+          if (v > up) up = v;
+          if (-v > dn) dn = -v;
+        }
       }
     }
     return { up, dn, per: up + dn > 0 ? PLOT / (up + dn) : 0 };
   });
+
+  /** One month's drawing on one side of the zero line (1: above, -1:
+   *  below), in px from it: the bar, the actual's outline, and the stretch
+   *  between them. A month that flips from a loss to a gain has some on
+   *  both sides. */
+  function side(m: Tally, dir: 1 | -1) {
+    const px = (v: number) => Math.max(0, v * dir) * extent.per;
+    const mine = m.n > 0 && (dir === 1 ? m.pnl >= 0 : m.pnl < 0);
+    const bar = mine ? Math.max(px(m.pnl), 2) : 0;
+    const changed = compare && Math.abs(m.pnl - m.apnl) > 0.005;
+    const actual = changed ? px(m.apnl) : 0;
+    const from = changed ? Math.min(bar, actual) : 0;
+    const gap = changed ? Math.max(bar, actual) - from : 0;
+    return { mine, bar, actual, from, gap, height: Math.max(bar, actual), better: m.pnl > m.apnl };
+  }
+  /** "$774 better", "$364 worse", "No change". */
+  const verdict = (d: number): string =>
+    Math.abs(d) <= 0.005 ? "No change" : `${fmtMoney(Math.abs(d), currency).replace(/^\+/, "")} ${d > 0 ? "better" : "worse"}`;
 
   const shortMonth = (month: string) =>
     new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
@@ -308,6 +334,22 @@
   const isSel = (month: string) => !!selected && selected.phase === phase && selected.month === month;
   const whole = (v: number) => fmtMoneyWhole(v, currency);
 </script>
+
+{#snippet drawing(d: ReturnType<typeof side>, tone: "pos" | "neg")}
+  {#if d.height > 0}
+    <span class="stack {tone}" style:height="{d.height}px">
+      {#if d.bar}<i class="bar {tone}" style:height="{d.bar}px"></i>{/if}
+      {#if d.gap}
+        <i class="diff {d.better ? 'better' : 'worse'}" class:over={d.bar > d.actual} style:--from="{d.from}px" style:height="{d.gap}px"></i>
+      {/if}
+      {#if d.actual > d.bar}
+        <i class="ghost" style:height="{d.actual}px"></i>
+      {:else if d.actual > 3 && d.gap > 0}
+        <i class="was" style:--from="{d.actual}px"></i>
+      {/if}
+    </span>
+  {/if}
+{/snippet}
 
 <div class="panel">
   <div class="hd">
@@ -370,18 +412,30 @@
         {/each}
       </div>
 
-      <div class="chart-title">{phaseName} · Realized P&amp;L per month</div>
+      <div class="chart-head">
+        <div class="chart-title">{phaseName} · Realized P&amp;L per month</div>
+        {#if compare}
+          <div class="legend">
+            <span><i class="k-sim"></i>Simulated</span>
+            <span><i class="k-act"></i>Actual</span>
+            <span><i class="diff better"></i>Better</span>
+            <span><i class="diff worse"></i>Worse</span>
+          </div>
+        {/if}
+      </div>
       <div class="scroll" bind:this={scroller}>
         <div class="grid" style:--cols={months.list.length} onmouseleave={hide} role="group" aria-label="{phaseName} by month">
           <span class="row-k bars-k"></span>
           {#each perMonth as m, i (m.month)}
+            {@const up = side(m, 1)}
+            {@const dn = side(m, -1)}
             <button
               class="col"
               class:gap={months.gapBefore.has(m.month)}
               class:sel={isSel(m.month)}
               class:dim={!!selected && selected.phase === phase && !isSel(m.month)}
               disabled={!m.an}
-              aria-label="{fmtMonthLong(m.month)}: {m.n} positions, {whole(m.pnl)}"
+              aria-label="{fmtMonthLong(m.month)}: {m.n} positions, {whole(m.pnl)}{compare ? `, actual ${whole(m.apnl)}, ${verdict(m.pnl - m.apnl)}` : ''}"
               aria-pressed={isSel(m.month)}
               onpointerenter={(e) => m.an && show(e, i)}
               onfocus={(e) => m.an && show(e, i)}
@@ -389,14 +443,12 @@
               onclick={() => onSelect?.(isSel(m.month) ? null : { phase, month: m.month })}
             >
               <span class="up" style:height="{extent.up * extent.per + 18}px">
-                {#if m.n && m.pnl >= 0}
-                  <em class="pos">{whole(m.pnl)}</em>
-                  <i class="bar pos" style:height="max({m.pnl * extent.per}px, 2px)"></i>
-                {/if}
+                {#if up.mine}<em class="pos">{whole(m.pnl)}</em>{/if}
+                {@render drawing(up, "pos")}
               </span>
               <span class="dn" style:height="{extent.dn * extent.per + 18}px">
-                {#if m.n && m.pnl < 0}
-                  <i class="bar neg" style:height="max({-m.pnl * extent.per}px, 2px)"></i>
+                {@render drawing(dn, "neg")}
+                {#if dn.mine}
                   <em class="neg">{whole(m.pnl)}</em>
                 {:else if !m.n}
                   <span class="none">{m.an ? "excluded" : "none"}</span>
@@ -505,6 +557,7 @@
       </div>
       {#if compare}
         <div class="t-row"><span>Actual P&amp;L</span><b class={toneOf(tipMonth.apnl)}>{fmtMoney(tipMonth.apnl, currency)}</b></div>
+        <div class="t-row"><span>Difference</span><b class={toneOf(tipMonth.pnl - tipMonth.apnl)}>{verdict(tipMonth.pnl - tipMonth.apnl)}</b></div>
       {/if}
       <div class="t-row">
         <span>Per position</span><b class={toneOf(tipMonth.pnl)}>{tipMonth.n ? fmtMoney(tipMonth.pnl / tipMonth.n, currency) : "—"}</b>
@@ -692,8 +745,39 @@
     background: var(--accent);
   }
 
-  .chart-title {
+  .chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 16px;
     margin: 20px 0 8px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: var(--text-xs);
+    color: var(--dim-60);
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .legend i {
+    width: 14px;
+    height: 10px;
+    box-sizing: border-box;
+    border-radius: 2px;
+  }
+  .k-sim {
+    background: linear-gradient(90deg, var(--up) 50%, var(--dn) 50%);
+  }
+  .k-act {
+    border: 1.5px dashed var(--dim-45);
+  }
+  .chart-title {
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
   }
@@ -748,11 +832,51 @@
     justify-content: flex-end;
     border-bottom: 1px solid var(--border-18);
   }
-  .bar {
+  /* From the zero line outwards: the bar, the actual's outline over it, and
+     the stretch between the two. */
+  .stack {
+    position: relative;
     display: block;
+    flex: none;
     width: 56%;
     max-width: 64px;
     transition: opacity 0.12s;
+  }
+  .stack i {
+    position: absolute;
+    left: 0;
+    right: 0;
+    box-sizing: border-box;
+  }
+  .stack.pos i {
+    bottom: var(--from, 0);
+  }
+  .stack.neg i {
+    top: var(--from, 0);
+  }
+  .diff.better {
+    background: repeating-linear-gradient(135deg, rgba(21, 128, 61, 0.5) 0 3px, rgba(21, 128, 61, 0.12) 3px 7px);
+  }
+  .diff.worse {
+    background: repeating-linear-gradient(135deg, rgba(185, 28, 28, 0.5) 0 3px, rgba(185, 28, 28, 0.12) 3px 7px);
+  }
+  /* The part of the bar past the actual. */
+  .diff.over {
+    background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 3px, transparent 3px 7px);
+  }
+  .ghost {
+    border: 1.5px dashed var(--dim-45);
+  }
+  .pos .ghost {
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+  }
+  .neg .ghost {
+    border-top: none;
+    border-radius: 0 0 4px 4px;
+  }
+  .was {
+    border-top: 1.5px dashed var(--surface);
   }
   .bar.pos {
     background: var(--up);
@@ -762,7 +886,7 @@
     background: var(--dn);
     border-radius: 0 0 4px 4px;
   }
-  .col.dim .bar {
+  .col.dim .stack {
     opacity: 0.3;
   }
   .col.sel .bar {
