@@ -78,16 +78,38 @@ export function simulateRows(
   });
 }
 
-/** The cold streak rule's name wherever the rules go by number. In a row's
- *  `hit` it comes after them all, at index `coldAt` (lib/simCold). */
-export const COLD_NAME = "Cold streak";
+/** The two rules that run last, in their order. In a row's `hit` they come
+ *  after the numbered rules: at index `rules`, then `rules` + 1. */
+export const LATE_NAMES = ["Daily limit", "Cold streak"];
 
-/** "Rule 1", "Rules 1 + 2", "Cold streak", "Rule 1 + Cold streak". */
-export function rulesLabel(hit: number[], coldAt: number): string {
-  const nos = hit.filter((h) => h !== coldAt).map((h) => h + 1);
+/** "Rule 1", "Rules 1 + 2", "Cold streak", "Rule 1 + Daily limit", given how
+ *  many numbered rules there are. */
+export function rulesLabel(hit: number[], rules: number): string {
+  const nos = hit.filter((h) => h < rules).map((h) => h + 1);
   const parts = nos.length ? [`${nos.length > 1 ? "Rules" : "Rule"} ${nos.join(" + ")}`] : [];
-  if (hit.includes(coldAt)) parts.push(COLD_NAME);
+  for (const h of hit) if (h >= rules) parts.push(LATE_NAMES[h - rules]);
   return parts.join(" + ");
+}
+
+/** What one of them changes: the drawdown and P&L without it and with it. */
+export interface LateEffect {
+  drawdown: { without: number; with: number };
+  pnl: { without: number; with: number };
+  /** The positions counted before it ran. */
+  of: number;
+  /** Something ran before it that changed a size, so "without" isn't the
+   *  actual. */
+  onTop: boolean;
+}
+export function lateEffect(without: SimRow[], after: SimRow[], dayOf: (p: Position) => string | null): LateEffect {
+  const dd = (list: SimRow[]) => maxDrawdown(cumulative(list, dayOf).map((p) => p.sim));
+  const sum = (list: SimRow[]) => list.reduce((a, r) => a + r.sim, 0);
+  return {
+    drawdown: { without: dd(without), with: dd(after) },
+    pnl: { without: sum(without), with: sum(after) },
+    of: counted(without).length,
+    onTop: without.some((r) => Math.abs(r.f - 1) > 1e-9),
+  };
 }
 
 /** Positions that matched the same rules -- every row sits in exactly one,

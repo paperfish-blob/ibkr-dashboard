@@ -7,7 +7,7 @@
  *
  * Unlike the page's other rules it depends on the other trades, so it
  * always runs last: the trades it looks back on are the ones the Exclude
- * rules leave, since a trade never taken can't make anyone cold. Resizing
+ * rules and the daily limit (lib/simDaily) leave, since a trade never taken can't make anyone cold. Resizing
  * never changes whether a trade won, so the × and ÷ rules don't matter to
  * it. A win is judged by the actual realized P&L.
  *
@@ -34,12 +34,12 @@ export interface ColdRule {
 
 export const SIZE_MIN = 0.1;
 export const SIZE_MAX = 1;
-export const SIZES: { size: number; name: string }[] = [
-  { size: 0.25, name: "Quarter" },
-  { size: 0.33, name: "One third" },
-  { size: 0.5, name: "Half" },
-  { size: 0.67, name: "Two thirds" },
-  { size: 0.75, name: "Three quarters" },
+export const SIZES: { value: number; name: string }[] = [
+  { value: 0.25, name: "Quarter" },
+  { value: 0.33, name: "One third" },
+  { value: 0.5, name: "Half" },
+  { value: 0.67, name: "Two thirds" },
+  { value: 0.75, name: "Three quarters" },
 ];
 export const WINS = [0, 1, 2, 3];
 export const TRADES = [5, 8, 10, 12, 15, 20];

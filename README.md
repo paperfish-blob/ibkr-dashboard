@@ -502,15 +502,27 @@ they go into the link too, so a link opens the same simulation.
   You couldn't have sized by it at entry, so the rule gets a **Hindsight**
   badge, and a banner over the results says to read the difference as what
   those trades cost or made you, not what a sizing rule would have earned.
-- **Cold streak** (`src/lib/simCold.ts`) sits under the rules and trades
+- **Daily limit** (`src/lib/simDaily.ts`) sits under the rules: "After my
+  first 2 new positions in a day, skip the rest", or make the rest a smaller
+  size (0.10 to 1.00). The limit is 1 to 20. Like the cold streak below, it's
+  off until you switch it on and doesn't count towards the 5 rules.
+  - It runs after your own rules and before the cold streak. A position an
+    Exclude rule leaves out doesn't use up a place, and one skipped here
+    works like Exclude: it doesn't count towards the cold streak either.
+  - A day's positions count in the order they were opened, open ones
+    included, whatever the page lists. Adding to a position isn't a new one;
+    buying a stock back after closing it is. Cash and carry-ins don't count.
+  - Its card lists the latest day it changed, position by position.
+  - In the link it's `daily=2` (skip) or `daily=2,0.5` (the rest at 0.5×).
+- **Cold streak** (`src/lib/simCold.ts`) sits under that and trades
   smaller after a poor run: "Make new trades 0.5× size when 1 or fewer of my
   last 10 closed trades won". It's off until you switch it on, and doesn't
   count towards the 5 rules.
   - The size is 0.10 to 1.00, typed or picked. Counting by **days** instead
     of closed trades asks for a win rate over the last 7 to 30 days, and
     needs at least 5 trades closed in them.
-  - It always runs last. A trade an Exclude rule leaves out doesn't count
-    towards the streak; × and ÷ rules don't matter to it, as they never turn
+  - It always runs last, after the daily limit. A trade an Exclude rule or
+    the limit leaves out doesn't count towards the streak; × and ÷ rules don't matter to it, as they never turn
     a loss into a win. Its size multiplies with theirs, like any overlap.
   - It only uses what was known at entry: a trade counts once its last exit
     has filled, and with fewer closed trades than it looks back on, size
@@ -787,8 +799,10 @@ frontend/
   src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
   src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital
   src/lib/simRules.ts                     its rules: defaults, saving, the rules= link parameter
+  src/lib/simDaily.ts                     its daily limit: the day's order, saving, the daily= link parameter
+  src/lib/components/SimDailyCard.svelte, SimColdCard.svelte, SimLateCard.svelte, PickBox.svelte  the two cards that run last, their frame, and the type-or-pick box
   src/lib/simCold.ts                      its cold streak rule: the look-back, saving, the cold= link parameter
-  src/lib/components/SimRuleCard.svelte, SimColdCard.svelte, SimOverlapWarning.svelte, SimHindsightWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap and hindsight banners, chart
+  src/lib/components/SimRuleCard.svelte, SimOverlapWarning.svelte, SimHindsightWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap and hindsight banners, chart
   src/lib/components/ZonePill.svelte      a background zone (MA trend, phase) as a coloured pill
   src/lib/positionReturn.ts               a position's return (P&L ÷ entry cost) and 1R (average loss)
   src/lib/journal.ts                      journal store; JournalCard, JournalTagFilter

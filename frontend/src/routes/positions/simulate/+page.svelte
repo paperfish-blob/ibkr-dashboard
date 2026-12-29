@@ -20,9 +20,10 @@
    * phase and month. The rules are kept in localStorage (simRules) and in
    * the link (lib/simRules rulesParam), with the year, the status, Group by, Carry-in
    * only and the commission setting, so a link opens the same simulation.
-   * The cold streak rule (lib/simCold) sits under them and always runs
-   * last, on the trades the Exclude rules leave: it looks back over every
-   * downloaded year (simHistory), whatever year is picked.
+   * The daily limit (lib/simDaily) and the cold streak (lib/simCold) sit
+   * under them and always run last, in that order, each on the trades left
+   * so far: they look at every downloaded year (simHistory), whatever year
+   * is picked.
    * The positions at the bottom are in the Positions table (PositionsBrowser)
    * with Size, Simulated and Difference pinned after Realized P&L, the side
    * panel opening with what the simulation did to the position.
@@ -42,13 +43,14 @@
   import ReturnHistogram, { binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
   import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
   import SimRuleCard from "$lib/components/SimRuleCard.svelte";
+  import SimDailyCard from "$lib/components/SimDailyCard.svelte";
   import SimColdCard from "$lib/components/SimColdCard.svelte";
   import SimOverlapWarning from "$lib/components/SimOverlapWarning.svelte";
   import SimHindsightWarning from "$lib/components/SimHindsightWarning.svelte";
   import SimCumulativeChart from "$lib/components/SimCumulativeChart.svelte";
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import type { ExtraColumn } from "$lib/components/PositionsTable.svelte";
-  import type { Position } from "$lib/api";
+  import { journalKey, type Position } from "$lib/api";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { fmtMoney, fmtMoneyWhole, fmtPriceLike, fmtQty, num, toneOf } from "$lib/format";
@@ -67,6 +69,7 @@
     refreshSimHistory,
     simRules,
     simCold,
+    simDaily,
     simCommissionsScale,
     simGroupBy,
     simCarryInOnly,
@@ -97,6 +100,7 @@
     fmtSize,
     isExcluded,
     isExtreme,
+    lateEffect,
     maxDrawdown,
     oneROf,
     peakCapital,
@@ -124,6 +128,7 @@
     type SimRule,
   } from "$lib/simRules";
   import { closedTrades, coldParam, coldPositions, defaultCold, formAt, parseColdParam, readCold, type ColdRule } from "$lib/simCold";
+  import { byDay, dailyFactor, dailyParam, defaultDaily, parseDailyParam, pastLimit, readDaily, type DailyRule } from "$lib/simDaily";
 
   const POLL_MS = 30_000;
   const FILTERS = [
@@ -151,6 +156,7 @@
     { fill: "#a855f7", ink: "#7e22ce" },
     { fill: "#ec4899", ink: "#be185d" },
   ];
+  const DAILY_COLOR = "#84cc16";
   const COLD_COLOR = "#0ea5e9";
   let refreshing = $state(false);
 
@@ -175,6 +181,14 @@
     return defaultCold();
   }
   let cold = $state<ColdRule>(seedCold());
+  /** The same for the daily limit. */
+  function seedDaily(): DailyRule {
+    if (!browser) return defaultDaily();
+    const qs = page.url.searchParams;
+    const stored = readDaily(get(simDaily));
+    return parseDailyParam(qs.get("daily")) ?? (qs.has("rules") ? { ...stored, on: false } : stored);
+  }
+  let daily = $state<DailyRule>(seedDaily());
   if (browser) {
     const qs = page.url.searchParams;
     const year = qs.get("year");
@@ -190,6 +204,7 @@
   }
   $effect(() => simRules.set($state.snapshot(rules)));
   $effect(() => simCold.set($state.snapshot(cold)));
+  $effect(() => simDaily.set($state.snapshot(daily)));
 
   // One-way, settings -> link; never reads the link back, so it can't loop.
   $effect(() => {
@@ -200,6 +215,7 @@
     if ($simCarryInOnly) parts.push("carryIn=1");
     if (!$simCommissionsScale) parts.push("comm=fixed");
     if (rules.length) parts.push(`rules=${encodeURIComponent(rulesParam(rules))}`);
+    if (daily.on) parts.push(`daily=${encodeURIComponent(dailyParam(daily))}`);
     if (cold.on) parts.push(`cold=${encodeURIComponent(coldParam(cold))}`);
     goto(`/positions/simulate?${parts.join("&")}`, { replaceState: true, noScroll: true, keepFocus: true });
   });
@@ -211,7 +227,7 @@
     void refreshSimPositions(carryInMode);
   });
   $effect(() => {
-    if (cold.on) void refreshSimHistory();
+    if (lateOn) void refreshSimHistory();
   });
   const currency = $derived($simPositions?.positions[0]?.currency ?? "USD");
 
@@ -236,8 +252,8 @@
   const excludeRules = $derived(rules.filter((r) => r.on && r.mode === "e"));
   $effect(() => {
     for (const r of rules) if (r.on) loadPriceChanges(pool, r.filters.changeRules);
-    // The cold streak needs the Exclude rules judged on every year too.
-    if (cold.on) for (const r of excludeRules) if (usesChanges(r.filters)) loadPriceChanges(history, r.filters.changeRules);
+    // The last two rules need the Exclude rules judged on every year too.
+    if (lateOn) for (const r of excludeRules) if (usesChanges(r.filters)) loadPriceChanges(history, r.filters.changeRules);
   });
 
   // ── Matching ────────────────────────────────────────────────────────────
@@ -267,9 +283,10 @@
     return "";
   }
   const waiting = $derived(rules.map((r) => waitingFor(r)));
-  /** Each rule's factor, then the cold streak's, at index coldAt. */
-  const coldAt = $derived(rules.length);
-  const factors = $derived([...rules.map(ruleFactor), cold.size]);
+  /** Each rule's factor, then the daily limit's and the cold streak's. */
+  const dailyAt = $derived(rules.length);
+  const coldAt = $derived(rules.length + 1);
+  const factors = $derived([...rules.map(ruleFactor), dailyFactor(daily), cold.size]);
   /** The rules (from 1) that resize by realized P&L; one at × 1 changes
    *  nothing, so the total isn't hindsight. */
   const hindsightRules = $derived(
@@ -277,40 +294,50 @@
   );
   const matchSets = $derived(outcomes.map((o, i) => (!rules[i].on || waiting[i] ? new Set<Position>() : new Set(o.filtered))));
 
-  // ── The cold streak, after every other rule ─────────────────────────────
-  const coldWaiting = $derived.by(() => {
-    if (!cold.on) return "";
+  // ── The two rules that run last: the daily limit, then the cold streak ──
+  const lateOn = $derived(daily.on || cold.on);
+  const lateWaiting = $derived.by(() => {
+    if (!lateOn) return "";
     if (!$simHistory) return $simHistoryError ? `Every year's trades couldn't load: ${$simHistoryError}` : "Loading every year's trades…";
     return excludeRules.map((r) => waitingFor(r, history)).find((w) => w) ?? "";
   });
-  /** The closed trades it looks back on: every year's, less the excluded. */
+  const lateReady = $derived(lateOn && !lateWaiting);
+  /** What the Exclude rules leave out, of every year and of the page's. */
+  const historyOut = $derived(
+    new Set(lateReady ? excludeRules.flatMap((r) => applyPositionFilters(history, r.filters, ctx).filtered) : []),
+  );
+  const ruledIn = $derived(lateReady ? pool.filter((p) => !rules.some((r, i) => r.mode === "e" && matchSets[i].has(p))) : []);
+
+  const days = $derived(lateReady && daily.on ? byDay(history, historyOut) : new Map<string, Position[]>());
+  const past = $derived(dailyFactor(daily) === 1 ? new Set<string>() : pastLimit(days, daily.max));
+  const dailySet = $derived(new Set(ruledIn.filter((p) => past.has(journalKey(p)))));
+  /** The latest day the limit changed something on this page. */
+  const dailyDay = $derived.by(() => {
+    let date = "";
+    for (const p of dailySet) if (p.open_date && p.open_date > date) date = p.open_date;
+    return date ? { date, positions: days.get(date) ?? [] } : null;
+  });
+
+  /** The closed trades the cold streak looks back on: those taken. */
   const closed = $derived.by(() => {
-    if (!cold.on || coldWaiting) return null;
-    const out = new Set(excludeRules.flatMap((r) => applyPositionFilters(history, r.filters, ctx).filtered));
+    if (!lateReady || !cold.on) return null;
+    const out = daily.skip && past.size ? new Set([...historyOut, ...history.filter((p) => past.has(journalKey(p)))]) : historyOut;
     return closedTrades(history, out);
   });
-  /** What it resizes: not a position already excluded, and nothing at 1×. */
+  /** What it resizes: not a position already left out, and nothing at 1×. */
   const coldSet = $derived.by(() => {
     if (!closed || cold.size === 1) return new Set<Position>();
-    const taken = pool.filter((p) => !rules.some((r, i) => r.mode === "e" && matchSets[i].has(p)));
-    return coldPositions(taken, closed, cold);
+    return coldPositions(daily.skip ? ruledIn.filter((p) => !dailySet.has(p)) : ruledIn, closed, cold);
   });
   const today = (): string => new Date().toLocaleDateString("en-CA");
   const coldNow = $derived(closed && formAt(closed, cold, today(), "99"));
-  const rows = $derived(simulateRows(pool, [...matchSets, coldSet], factors, $simCommissionsScale));
-  /** The same without the cold streak, for its card. */
-  const coldEffect = $derived.by(() => {
-    if (!cold.on) return null;
-    const without = simulateRows(pool, matchSets, factors, $simCommissionsScale);
-    const dd = (list: SimRow[]) => maxDrawdown(cumulative(list, dateOf).map((p) => p.sim));
-    const sum = (list: SimRow[]) => list.reduce((a, r) => a + r.sim, 0);
-    return {
-      drawdown: { without: dd(without), with: dd(rows) },
-      pnl: { without: sum(without), with: sum(rows) },
-      of: counted(without).length,
-      onTop: without.some((r) => Math.abs(r.f - 1) > 1e-9),
-    };
-  });
+
+  /** Each step's rows; the last are the page's. */
+  const ownRows = $derived(simulateRows(pool, matchSets, factors, $simCommissionsScale));
+  const limitedRows = $derived(daily.on ? simulateRows(pool, [...matchSets, dailySet], factors, $simCommissionsScale) : ownRows);
+  const rows = $derived(cold.on ? simulateRows(pool, [...matchSets, dailySet, coldSet], factors, $simCommissionsScale) : limitedRows);
+  const dailyEffect = $derived(daily.on ? lateEffect(ownRows, limitedRows, dateOf) : null);
+  const coldEffect = $derived(cold.on ? lateEffect(limitedRows, rows, dateOf) : null);
 
   // ── Totals and risk ─────────────────────────────────────────────────────
   const grouped = $derived(combos(rows));
@@ -321,7 +348,7 @@
   const tS = $derived(tally(countedRows.map((r) => r.sim)));
   const excludedRows = $derived(rows.filter((r) => isExcluded(r.f)));
   const excludedActual = $derived(excludedRows.reduce((a, r) => a + r.actual, 0));
-  const anyExcludeRule = $derived(rules.some((r) => r.on && r.mode === "e"));
+  const anyExcludeRule = $derived(rules.some((r) => r.on && r.mode === "e") || (daily.on && daily.skip));
   const resized = $derived(rows.filter((r) => Math.abs(r.f - 1) > 1e-9).length);
   const diff = $derived(tS.pnl - tA.pnl);
   const diffPct = $derived(tA.pnl ? (diff / Math.abs(tA.pnl)) * 100 : null);
@@ -400,6 +427,11 @@
             ]
           : [];
       });
+      const over = g.filter((row) => row.hit.includes(dailyAt)).length;
+      if (over) {
+        const ff = factors[i] * factors[dailyAt];
+        overlaps.push({ text: `${over} also go past the daily limit, so they're ${isExcluded(ff) ? "excluded" : fmtSize(ff)}`, extreme: isExtreme(ff), excluded: isExcluded(ff) });
+      }
       const chilled = g.filter((row) => row.hit.includes(coldAt)).length;
       if (chilled) {
         const ff = factors[i] * cold.size;
@@ -455,8 +487,8 @@
   }
 
   // ── Breakdown by combination of rules ──────────────────────────────────
-  const rulesWord = (hit: number[]) => rulesLabel(hit, coldAt);
-  const colorOf = (h: number) => (h === coldAt ? COLD_COLOR : COLORS[h % COLORS.length].fill);
+  const rulesWord = (hit: number[]) => rulesLabel(hit, rules.length);
+  const colorOf = (h: number) => (h === dailyAt ? DAILY_COLOR : h === coldAt ? COLD_COLOR : COLORS[h % COLORS.length].fill);
   const breakdown = $derived.by(() => {
     const line = (name: string, color: string, list: SimRow[], size: string, over: "" | "amber" | "red") => {
       const a = tally(list.map((r) => r.actual));
@@ -589,7 +621,7 @@
   async function handleRefresh() {
     refreshing = true;
     try {
-      await Promise.all([refreshSimPositions(carryInMode), cold.on ? refreshSimHistory() : null]);
+      await Promise.all([refreshSimPositions(carryInMode), lateOn ? refreshSimHistory() : null]);
     } finally {
       refreshing = false;
     }
@@ -598,7 +630,7 @@
     // The first request is the $effect above's.
     const id = setInterval(() => {
       void refreshSimPositions(carryInMode);
-      if (cold.on) void refreshSimHistory();
+      if (lateOn) void refreshSimHistory();
     }, POLL_MS);
     return () => clearInterval(id);
   });
@@ -621,7 +653,7 @@
             <span class="sim-rule">
               <span class="dot" style:background={colorOf(h)}></span>
               {rulesWord([h])}
-              <span class="sim-rule-what">{form ? `${form.wins} of ${form.seen.length} won before it` : chips.length ? chips.map((c) => c.label).join(" · ") : "every position"}</span>
+              <span class="sim-rule-what">{form ? `${form.wins} of ${form.seen.length} won before it` : h === dailyAt ? `past the first ${daily.max} that day` : chips.length ? chips.map((c) => c.label).join(" · ") : "every position"}</span>
               <b>{fmtSize(factors[h])}</b>
             </span>
           {/each}
@@ -661,7 +693,7 @@
     <div class="toolbar">
       <p class="lede">
         What if you had sized differently? Each rule resizes the positions it matches; where rules overlap, their sizes
-        multiply. The cold streak rule always runs last.
+        multiply. The daily limit and the cold streak always run last.
       </p>
       <div class="toolbar-right">
         <CarryInToggle
@@ -712,17 +744,25 @@
         {#if rules.length < MAX_RULES}
           <button class="add" onclick={addRule}>+ Add a rule</button>
         {/if}
+        <SimDailyCard
+          rule={daily}
+          color={DAILY_COLOR}
+          onChange={(c) => Object.assign(daily, c)}
+          day={dailyDay}
+          n={dailySet.size}
+          effect={dailyEffect}
+          coldNext={cold.on}
+          note={daily.on ? lateWaiting : ""}
+          {currency}
+        />
         <SimColdCard
           rule={cold}
           color={COLD_COLOR}
           onChange={(c) => Object.assign(cold, c)}
           now={coldNow}
           n={coldSet.size}
-          of={coldEffect?.of ?? 0}
-          drawdown={coldEffect?.drawdown ?? { without: 0, with: 0 }}
-          pnl={coldEffect?.pnl ?? { without: 0, with: 0 }}
-          onTop={coldEffect?.onTop ?? false}
-          note={coldWaiting}
+          effect={coldEffect}
+          note={cold.on ? lateWaiting : ""}
           {currency}
         />
         <div class="opt">
@@ -740,7 +780,7 @@
 
       <div class="results">
         <SimHindsightWarning rules={hindsightRules} />
-        <SimOverlapWarning combos={overlapCombos} {currency} {factors} {coldAt} dayOf={(r) => dateOf(r.p)} />
+        <SimOverlapWarning combos={overlapCombos} {currency} {factors} ruleCount={rules.length} dayOf={(r) => dateOf(r.p)} />
 
         <div class="kpis">
           <div class="kpi">

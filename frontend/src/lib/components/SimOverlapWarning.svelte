@@ -19,17 +19,18 @@
     dayOf: (r: SimRow) => string | null;
     /** Each rule's own factor, to spell out "×2 and Excluded". */
     factors: number[];
-    /** The cold streak rule's index in `hit`, after the numbered rules. */
-    coldAt: number;
+    /** How many numbered rules there are: past them, `hit` is the daily
+     *  limit and the cold streak. */
+    ruleCount: number;
   }
-  let { combos, currency = "USD", dayOf, factors, coldAt }: Props = $props();
+  let { combos, currency = "USD", dayOf, factors, ruleCount }: Props = $props();
 
   let open = $state(false);
   const rows = $derived(combos.flatMap((c) => c.rows));
   const red = $derived(combos.some((c) => isExtreme(c.f)));
   const anyOut = $derived(combos.some((c) => isExcluded(c.f)));
   const allOut = $derived(combos.length > 0 && combos.every((c) => isExcluded(c.f)));
-  const rulesWord = (hit: number[]) => rulesLabel(hit, coldAt);
+  const rulesWord = (hit: number[]) => rulesLabel(hit, ruleCount);
   const SHOWN = 30;
 </script>
 
@@ -39,7 +40,7 @@
       <div class="title">
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>
         {#if allOut}
-          {rows.length} position{rows.length === 1 ? " matches" : "s match"} an Exclude rule and another rule. The exclude wins.
+          {rows.length} position{rows.length === 1 ? " matches" : "s match"} a rule that leaves it out and another rule. Leaving it out wins.
         {:else}
           {rows.length} position{rows.length === 1 ? " matches" : "s match"} more than one rule. Their sizes multiply.
         {/if}
@@ -62,7 +63,7 @@
     </div>
     {#if anyOut}
       <div class="out-note">
-        Anything × 0 is 0, so a position an Exclude rule matches is left out whatever the other rules say.
+        Anything × 0 is 0, so a position an Exclude rule or the daily limit leaves out stays out whatever the other rules say.
       </div>
     {/if}
     {#if red}
@@ -83,7 +84,7 @@
               <tr>
                 <td class="sym">{r.p.symbol}</td>
                 <td>{d ? fmtDay(d) : "—"}</td>
-                <td>{r.hit.map((h) => (h === coldAt ? "Cold" : h + 1)).join(" + ")}</td>
+                <td>{r.hit.map((h) => (h < ruleCount ? h + 1 : h === ruleCount ? "Limit" : "Cold")).join(" + ")}</td>
                 <td class="r" class:x={isExtreme(r.f)}>{fmtSize(r.f)}</td>
                 <td class="r {toneOf(r.actual)}">{fmtMoney(r.actual, currency)}</td>
                 <td class="r {toneOf(r.sim)}">{fmtMoney(r.sim, currency)}</td>
