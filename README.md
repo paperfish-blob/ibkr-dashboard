@@ -280,6 +280,33 @@ It splits the index into phases, and every day after MA 200 exists gets one.
 - It always uses daily closes. On the weekly chart each week takes the phase
   of its last day.
 
+### ADR% in the Positions table
+
+**ADR%**, before ABV/50, is the stock's average daily range when you opened
+the position: the average of high ÷ low over 20 trading days, less 1, the
+same sum as TradingView's ADR% script. It shows on every page that uses the
+table.
+
+- It covers the 20 trading days *before* the entry day, the same rule ABV/50
+  follows, so it's what you could have known when you bought. TradingView
+  counts the day itself too, so its figure for that date can differ a little.
+- Hover a cell for the range in dollars a share at your entry price, and the
+  ADR% now, up to the last finished trading day.
+- Highs and lows come from Yahoo Finance; trading-dashboard's file only has
+  closes. One request per stock, newest positions first, so the first look at
+  a long history fills in over several seconds. A value never changes later,
+  so it's saved to `.cache/adr_entry.json` once the entry is 5 days old, and
+  Yahoo isn't asked for it again.
+- "—" means there's no value: a carry-in, a currency, a stock with under 20
+  days of prices before the entry, or a ticker Yahoo doesn't have any more
+  (taken over, delisted or renamed). When Yahoo can't be reached it also
+  shows "—", and tries again after 5 minutes.
+
+| Endpoint | Returns |
+|---|---|
+| `POST /api/adr` with `{items: [{symbol, date}]}` | `{days, values, failed}`: a value or null per item, and the symbols Yahoo couldn't be asked about |
+| `GET /api/adr/now?symbol=NET` | `{ok, value, as_of, error}` |
+
 ### QQQ columns in the Positions table
 
 After ABV/50 and ABV/200, two columns show QQQ on the day each position was
@@ -822,6 +849,7 @@ src/ibkr_pnl/
   sources/flex.py     SendRequest -> poll GetStatement -> parse
   sources/gateway.py  persistent ib_async connection, reqPnL subscription
   sources/breadth.py  ABV/50 + ABV/200 from trading-dashboard's close parquet
+  sources/adr.py      ADR% before each position's entry, from Yahoo's highs and lows
   cache.py            per-year disk cache + failure backoff
   history.py          per-year downloads, one at a time
   journal.py          journal tags and notes, in data/journal.json
@@ -844,6 +872,7 @@ frontend/
   src/lib/chartBackgrounds.ts            chart backgrounds (Index MA Trend, Market Phases) for the Background menu
   src/lib/marketPhases.ts                Market Phases, ported from its TradingView script
   src/lib/qqqAtEntry.ts                  QQQ's MA trend and phase on a day, for the table's QQQ columns
+  src/lib/adr.ts, components/AdrCell.svelte  ADR% before entry: loading it, and the table's cell
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters

@@ -16,6 +16,9 @@ from . import aggregate, cache, journal, positions as posmod
 from .config import PROJECT_ROOT, settings
 from .history import HistoryStatus, manager
 from .models import (
+    AdrNowResponse,
+    AdrRequest,
+    AdrResponse,
     BreadthHistoryResponse,
     BreadthStatus,
     CompanyInfoResult,
@@ -37,7 +40,7 @@ from .models import (
     SplitsResult,
     TransactionsResponse,
 )
-from .sources import breadth, company_info, market_data, price_change
+from .sources import adr, breadth, company_info, market_data, price_change
 from .sources.gateway import monitor
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -140,6 +143,19 @@ async def get_breadth_history(ma: int = Query(50, description="50 or 200")):
     if ma not in breadth.MAS:
         raise HTTPException(status_code=422, detail=f"ma must be one of {list(breadth.MAS)}")
     return await breadth.history(ma)
+
+
+@app.post("/api/adr", response_model=AdrResponse)
+async def post_adr(body: AdrRequest):
+    """Each position's average daily range % over the 20 trading days before
+    its entry -- see sources/adr.py."""
+    return await adr.at_entry(body.items)
+
+
+@app.get("/api/adr/now", response_model=AdrNowResponse)
+async def get_adr_now(symbol: str):
+    """A symbol's average daily range % over the last 20 finished sessions."""
+    return await adr.latest(symbol)
 
 
 @app.post("/api/price-change", response_model=PriceChangeResponse)

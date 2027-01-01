@@ -317,6 +317,41 @@ class PriceChangeResponse(BaseModel):
     error: str = ""
 
 
+class AdrItem(BaseModel):
+    """One position to measure: its symbol as IBKR writes it, and its entry
+    day."""
+
+    symbol: str
+    date: date
+
+
+class AdrRequest(BaseModel):
+    """What POST /api/adr takes."""
+
+    items: list[AdrItem] = Field(max_length=5000)
+
+
+class AdrResponse(BaseModel):
+    """`values[i]`: items[i]'s average daily range % over the `days` trading
+    days before its entry day -- None when Yahoo has no such history.
+    `failed` are the symbols Yahoo couldn't be asked about this time: their
+    None means "not known yet", so they're worth asking for again."""
+
+    days: int
+    values: list[float | None] = []
+    failed: list[str] = []
+
+
+class AdrNowResponse(BaseModel):
+    """What GET /api/adr/now returns: the same over the last finished
+    sessions, up to `as_of`."""
+
+    ok: bool
+    value: float | None = None
+    as_of: date | None = None
+    error: str = ""
+
+
 class BreadthStatus(BaseModel):
     """What GET /api/breadth/status returns."""
 

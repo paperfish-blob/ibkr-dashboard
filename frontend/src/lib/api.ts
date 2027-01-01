@@ -326,6 +326,24 @@ export interface PriceChangeResponse {
   error: string;
 }
 
+/** What POST /api/adr returns: `values[i]` is items[i]'s average daily range
+ *  % over the 20 trading days before its entry day, null when Yahoo has no
+ *  such history -- or, for a symbol in `failed`, couldn't be asked now. */
+export interface AdrResponse {
+  days: number;
+  values: (number | null)[];
+  failed: string[];
+}
+
+/** What GET /api/adr/now returns: the same, up to the last finished
+ *  session (`as_of`). */
+export interface AdrNowResponse {
+  ok: boolean;
+  value: number | null;
+  as_of: IsoDate | null;
+  error: string;
+}
+
 /** A tag a position's journal can carry. Entries store `id` ("t" and a
  *  number, never reused), so renaming or moving a tag keeps the positions
  *  that have it. An archived tag isn't offered on new positions but stays
@@ -459,6 +477,8 @@ export const api = {
     get<BreadthHistoryResponse>(`/api/breadth/history?ma=${ma}`),
   priceChange: (days: number[], items: { symbol: string; date: IsoDate }[]): Promise<PriceChangeResponse> =>
     post<PriceChangeResponse>("/api/price-change", { days, items }),
+  adr: (items: { symbol: string; date: IsoDate }[]): Promise<AdrResponse> => post<AdrResponse>("/api/adr", { items }),
+  adrNow: (symbol: string): Promise<AdrNowResponse> => get<AdrNowResponse>(`/api/adr/now?symbol=${encodeURIComponent(symbol)}`),
   journal: (): Promise<JournalResponse> => get<JournalResponse>("/api/journal"),
   /** Null back means that left the entry empty, and it was removed. */
   saveJournalEntry: (key: string, tags: string[], note: string): Promise<JournalEntry | null> =>
