@@ -592,6 +592,18 @@ up to today; Group by also sets the
 date a rule's date range checks. It's all worked out in the browser from
 the `/api/positions` response: nothing is sent back or saved on the server.
 
+## Claude skill: reduce drawdown
+
+In Claude Code, `/reduce-drawdown 2025-2026` (or just asking how to reduce
+your drawdown) tests sizing and skipping rules on your closed positions and
+recommends what would have cut it, with Positions Simulate links to check. It
+only reads this project's API. The instructions and the script are in
+`.claude/skills/reduce-drawdown/`; the script also runs on its own:
+
+```bash
+uv run python .claude/skills/reduce-drawdown/scripts/analyze.py 2025-2026 --capital 20000
+```
+
 ## Market breadth (ABV/50, ABV/200)
 
 The two strips under the side panel's QQQ chart show, for each trading day,
