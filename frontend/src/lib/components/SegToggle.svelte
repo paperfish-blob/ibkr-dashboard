@@ -6,8 +6,13 @@
     active: string;
     label?: string;
     onChange?: (value: string) => void;
+    /** The option the mouse or the keyboard is on and its button, null once
+     *  it leaves: for a page that explains each one (NewPerDay). */
+    onPoint?: (value: string | null, button?: HTMLElement) => void;
+    /** The id of that explanation while it shows. */
+    describedBy?: string;
   }
-  let { options, active, label, onChange }: Props = $props();
+  let { options, active, label, onChange, onPoint, describedBy }: Props = $props();
   const valueOf = (o: Option) => (typeof o === "string" ? o : o.value);
   const labelOf = (o: Option) => (typeof o === "string" ? o : o.label);
 </script>
@@ -22,7 +27,12 @@
       class="seg-btn"
       class:active={is}
       class:first={i === 0}
+      aria-describedby={describedBy}
       onclick={() => onChange?.(valueOf(o))}
+      onpointerenter={(e) => onPoint?.(valueOf(o), e.currentTarget)}
+      onpointerleave={() => onPoint?.(null)}
+      onfocus={(e) => e.currentTarget.matches(":focus-visible") && onPoint?.(valueOf(o), e.currentTarget)}
+      onblur={() => onPoint?.(null)}
     >
       {labelOf(o)}
     </button>

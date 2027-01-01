@@ -9,7 +9,11 @@
    * Each position is measured in R by default -- its P&L ÷ 1R, the average
    * loss of the positions shown, so the average win lands on the Avg R:R
    * -- or, by the card's switch (statsUnit), as a % of what it cost.
-   * Under it, PhaseMonthly: win rate, P&L and positions per month for each
+   * Under it, NewPerDay: how many positions are opened a day, and how the
+   * day's 1st, 2nd, 3rd... do, or days with 1, 2, 3... of them
+   * (statsDayView), always by entry day and by the order before filtering
+   * (lib/dayOrder).
+   * Then PhaseMonthly: win rate, P&L and positions per month for each
    * QQQ market phase, the phase either as it looked on the day or as drawn
    * today (statsPhaseView).
    * Group by (statsGroupBy, the page's own, by entry date unless switched)
@@ -20,8 +24,8 @@
    * (statsCarryInOnly) and Group by: only them while it's on, none under
    * Entry date, all of them under Exit date (lib/positionFilters
    * carryInModeFor).
-   * Clicking a bar in either lists its positions in the shared Positions
-   * table; picking one lets go of the other.
+   * Clicking a bar in any of them lists its positions in the shared
+   * Positions table; picking one lets go of the others.
    */
   import { onMount } from "svelte";
   import { browser } from "$app/environment";
@@ -38,7 +42,10 @@
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
-  import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import NewPerDay from "$lib/components/NewPerDay.svelte";
+  import PhaseMonthly, { inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import { dayPickLabel, dayPlaces, inDayPick, type DayPick } from "$lib/dayOrder";
+  import { fmtMonthLong } from "$lib/monthAxis";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { fmtMoney, num, toneOf } from "$lib/format";
@@ -58,9 +65,11 @@
     statsSymbols,
     statsUnit,
     statsPhaseView,
+    statsDayView,
     statsGroupBy,
     type PosFilter,
     type PosGroupBy,
+    type StatsDayView,
     type StatsUnit,
   } from "$lib/stores";
   import {
@@ -101,10 +110,12 @@
     statsSymbols.set([]);
     selectedBin = null;
     phasePick = null;
+    dayPick = null;
     goto("/positions/stats", { replaceState: true, noScroll: true, keepFocus: true });
   }
   let selectedBin = $state<number | null>(null);
   let phasePick = $state<PhasePick | null>(null);
+  let dayPick = $state<DayPick | null>(null);
   if (browser) handleReset(page.url);
   afterNavigate(({ to }) => {
     if (to) handleReset(to.url);
@@ -187,8 +198,15 @@
     return list;
   });
 
+  // Each position's place in its day, among every one loaded.
+  const places = $derived(dayPlaces($statsPositions?.positions ?? []));
+
   // The picked bar's positions, newest first as the API sends them.
   const selected = $derived.by(() => {
+    if (dayPick) {
+      const pick = dayPick;
+      return shown.filter((p) => inDayPick(p, pick, places));
+    }
     if (phasePick) {
       const pick = phasePick;
       return shown.filter((p) => inPick(p, pick, $statsPhaseView, $statsGroupBy, $qqqAtEntry));
@@ -200,11 +218,21 @@
   const pickZone = $derived(phasePick ? zoneOf(MARKET_PHASES, phasePick.phase ?? undefined) : null);
   function selectBin(bin: number | null) {
     selectedBin = bin;
-    if (bin !== null) phasePick = null;
+    if (bin !== null) phasePick = dayPick = null;
+  }
+  function selectDay(pick: DayPick | null) {
+    dayPick = pick;
+    if (pick) selectedBin = phasePick = null;
+  }
+  function setDayView(view: StatsDayView) {
+    if (view === $statsDayView) return;
+    statsDayView.set(view);
+    // The bars are different ones in the other view; a month's stay.
+    if (dayPick?.by !== "month") dayPick = null;
   }
   function selectPhase(pick: PhasePick | null) {
     phasePick = pick;
-    if (pick) selectedBin = null;
+    if (pick) selectedBin = dayPick = null;
   }
   function setUnit(unit: StatsUnit) {
     if (unit === $statsUnit) return;
@@ -296,6 +324,19 @@
     </ReturnHistogram>
 
     <div class="gap"></div>
+    <NewPerDay
+      positions={shown}
+      {places}
+      {what}
+      view={$statsDayView}
+      onView={setDayView}
+      filtered={isFiltered}
+      {currency}
+      selected={dayPick}
+      onSelect={selectDay}
+    />
+
+    <div class="gap"></div>
     <PhaseMonthly
       positions={shown}
       {what}
@@ -308,7 +349,19 @@
     />
 
     <div class="gap"></div>
-    {#if phasePick}
+    {#if dayPick}
+      <div class="picked">
+        <span class="chip" style:--ink="var(--accent)">
+          <i class="ph"></i>{dayPickLabel(dayPick)}
+          <button class="x" onclick={() => (dayPick = null)} aria-label="Show every bar">×</button>
+        </span>
+        <span class="meta">
+          {selected.length} position{selected.length === 1 ? "" : "s"} ·
+          <span class={toneOf(selectedPnl)}>{fmtMoney(selectedPnl, currency)}</span>
+        </span>
+      </div>
+      <PositionsBrowser positions={selected} all={$statsPositions.positions} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
+    {:else if phasePick}
       <div class="picked">
         <span class="chip" style:--ink={pickZone?.ink ?? "var(--dim-55)"}>
           <i class="ph"></i>{pickZone?.label ?? "All phases"} · {fmtMonthLong(phasePick.month)}
@@ -334,7 +387,7 @@
       <PositionsBrowser positions={selected} all={$statsPositions.positions} {currency} groupBy={$statsGroupBy} showReturn {oneR} />
     {:else}
       <div class="pick-hint">
-        Click a bar in either chart to list its positions here, in the same table as the Positions page: day rows, search, and the side
+        Click a bar in any chart to list its positions here, in the same table as the Positions page: day rows, search, and the side
         panel on a ticker.
       </div>
     {/if}

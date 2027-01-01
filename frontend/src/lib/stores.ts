@@ -503,6 +503,11 @@ export const statsUnit = persisted<StatsUnit>("ibkr.posStats.unit", "r");
  *  day, with hindsight (lib/qqqAtEntry). */
 export type StatsPhaseView = "then" | "drawn";
 export const statsPhaseView = persisted<StatsPhaseView>("ibkr.posStats.phaseView", "then");
+/** What the bars of Positions Stats' New positions per day compare: the
+ *  day's 1st, 2nd, 3rd... new position, or days with 1, 2, 3... of them
+ *  (lib/dayOrder). */
+export type StatsDayView = "order" | "busy";
+export const statsDayView = persisted<StatsDayView>("ibkr.posStats.dayView", "order");
 
 export type PosGroupBy = "exit" | "entry";
 

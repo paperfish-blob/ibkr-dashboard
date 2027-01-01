@@ -42,12 +42,6 @@
     const key = phaseKeyOf(p, view, groupBy, q);
     return key !== undefined && key !== null && (pick.phase === null || key === pick.phase);
   }
-
-  /** "June 2026". */
-  export function fmtMonthLong(month: string): string {
-    const [y, m] = month.split("-").map(Number);
-    return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-  }
 </script>
 
 <script lang="ts">
@@ -73,6 +67,7 @@
   import ZonePill from "./ZonePill.svelte";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
   import { fmtMoney, fmtMoneyWhole, num, toneOf } from "$lib/format";
+  import { fmtMonthLong, fmtMonthShort, monthAxis } from "$lib/monthAxis";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
 
   interface Props {
@@ -156,47 +151,8 @@
     return n;
   });
 
-  // Every month from the first to the last, empty ones too -- but a run of
-  // GAP_MIN or more months with nothing bought (or sold) folds away, marked on
-  // the month after it (gapBefore), so years without trading don't fill
-  // the chart.
-  const GAP_MIN = 3;
-  const allMonths = $derived.by(() => {
-    if (!rows.length) return [];
-    let lo = rows[0].month;
-    let hi = lo;
-    for (const r of rows) {
-      if (r.month < lo) lo = r.month;
-      if (r.month > hi) hi = r.month;
-    }
-    const out: string[] = [];
-    let [y, m] = lo.split("-").map(Number);
-    for (let s = lo; s <= hi; s = `${y}-${String(m).padStart(2, "0")}`) {
-      out.push(s);
-      if (++m > 12) {
-        m = 1;
-        y++;
-      }
-    }
-    return out;
-  });
-  const months = $derived.by(() => {
-    const used = new Set(rows.map((r) => r.month));
-    const out: string[] = [];
-    const gaps = new Map<string, number>();
-    let run: string[] = [];
-    for (const month of allMonths) {
-      if (!used.has(month)) {
-        run.push(month);
-        continue;
-      }
-      if (run.length >= GAP_MIN) gaps.set(month, run.length);
-      else out.push(...run);
-      run = [];
-      out.push(month);
-    }
-    return { list: out, gapBefore: gaps };
-  });
+  // A run of 3 or more months with nothing bought (or sold) folds away.
+  const months = $derived(monthAxis(new Set(rows.map((r) => r.month))));
 
   // The phases the positions were bought (or sold) in, in the background's order.
   const phases = $derived(MARKET_PHASES.zones.filter((z) => rows.some((r) => r.key === z.key)));
@@ -309,9 +265,6 @@
   /** "$774 better", "$364 worse", "No change". */
   const verdict = (d: number): string =>
     Math.abs(d) <= 0.005 ? "No change" : `${fmtMoney(Math.abs(d), currency).replace(/^\+/, "")} ${d > 0 ? "better" : "worse"}`;
-
-  const shortMonth = (month: string) =>
-    new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
 
   // The month's detail floats over the page, so the chart's sideways
   // scroll doesn't clip it.
@@ -461,7 +414,7 @@
           {#each perMonth as m, i (m.month)}
             {@const skipped = months.gapBefore.get(m.month)}
             <span class="month" class:gap={!!skipped} title={skipped ? `${skipped} months with nothing ${monthWord} before it` : undefined}>
-              {shortMonth(m.month)}
+              {fmtMonthShort(m.month)}
               {#if i === 0 || skipped || m.month.endsWith("-01")}<small>{m.month.slice(0, 4)}</small>{/if}
               {#if skipped}<small class="skip">{skipped} mo. none before</small>{/if}
             </span>
@@ -787,6 +740,8 @@
   .grid {
     display: grid;
     grid-template-columns: 84px repeat(var(--cols), minmax(64px, 1fr));
+    /* As wide as its columns: the sticky row names stop at the grid's own edge. */
+    min-width: calc(84px + var(--cols) * 64px);
     font-variant-numeric: tabular-nums;
   }
   .row-k {

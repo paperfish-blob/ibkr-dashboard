@@ -41,7 +41,8 @@
   import SegToggle from "$lib/components/SegToggle.svelte";
   import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import ReturnHistogram, { binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
-  import PhaseMonthly, { fmtMonthLong, inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import PhaseMonthly, { inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import { fmtMonthLong } from "$lib/monthAxis";
   import SimRuleCard from "$lib/components/SimRuleCard.svelte";
   import SimDailyCard from "$lib/components/SimDailyCard.svelte";
   import SimColdCard from "$lib/components/SimColdCard.svelte";

@@ -424,9 +424,36 @@ conversions aren't counted.
   filter on, the bars keep the unfiltered scale and a dashed outline shows
   each bar's size before filtering, measured with the same 1R.
 
+### New positions per day
+
+Under the histogram, a card shows how many positions you open a day and how
+the later ones do: the average a day, the most in one day, and how many days
+had more than 2. Two charts follow:
+
+- **Realized P&L by order in the day**: a bar for your 1st, 2nd, 3rd, 4th and
+  5th-or-later new position of the day, with its positions, won · lost, win
+  rate, Avg R:R and P&L per position. The switch changes it to **How busy the
+  day was**: days with 1, 2, 3, 4 and 5 or more new positions. The page
+  remembers it. Point at either choice for what it answers and an example.
+- **Month by month**: the P&L of each day's 1st and 2nd position against the
+  3rd and later, with the new positions a day and the days over 2. Hover a
+  bar for its numbers. Empty months fold away as on the phase chart below.
+
+Click a bar in either to list its positions below.
+
+- It counts as the [Daily limit](#positions-simulate) does: in the order you
+  opened them, where adding to a position you already hold isn't a new one,
+  and one that's still open takes its place in the day.
+- The order is worked out before the filters, so your 3rd trade of a day
+  stays the 3rd when a filter hides the first two. The three figures then
+  cover the days of the positions shown, with every position opened on them.
+- The day is always the one you opened the position on, also with **Group
+  by** on Exit date. A carry-in's isn't known, so it's left out, with a line
+  saying how many.
+
 ### By QQQ market phase
 
-Under the histogram, **Win rate, Realized P&L and positions in each market
+Under that, **Win rate, Realized P&L and positions in each market
 phase** groups the same positions (same year, symbols and filters) by QQQ's
 [market phase](#market-phases) on one day of each, and by that day's month.
 **Group by** in the toolbar picks the day: **Entry date** (the default), the
@@ -452,7 +479,7 @@ groups by.
   often differ; the ⓘ says how many of the positions shown change phase.
 - Hover a month for its positions, won and lost (dollars and positions), win rate, Avg R:R, P&L and P&L per
   position. Click it to list those positions below, in the same table a
-  histogram bar fills; picking one lets go of the other.
+  histogram bar fills; picking one lets go of the others.
 - Months with nothing bought (or sold) show "none"; a run of 3 or more such months folds
   away, marked by a dashed line and "N mo. none before" on the next month.
   With many months the chart scrolls sideways and starts at the newest.
@@ -820,11 +847,14 @@ frontend/
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters
+  src/lib/components/NewPerDay.svelte     Positions Stats' card: P&L by order in the day, by how busy it was, and by month
   src/lib/components/PhaseMonthly.svelte  Positions Stats' card: win rate, P&L and positions per month by QQQ phase
   src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
   src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital
   src/lib/simRules.ts                     its rules: defaults, saving, the rules= link parameter
   src/lib/simDaily.ts                     its daily limit: the day's order, saving, the daily= link parameter
+  src/lib/dayOrder.ts                     Positions Stats: each position's place in its day, and the picked bars
+  src/lib/monthAxis.ts                    the months along a monthly chart, folding empty runs
   src/lib/components/SimDailyCard.svelte, SimColdCard.svelte, SimLateCard.svelte, PickBox.svelte  the two cards that run last, their frame, and the type-or-pick box
   src/lib/simCold.ts                      its cold streak rule: the look-back, saving, the cold= link parameter
   src/lib/components/SimRuleCard.svelte, SimOverlapWarning.svelte, SimHindsightWarning.svelte, SimCumulativeChart.svelte  its rule card, overlap and hindsight banners, chart
