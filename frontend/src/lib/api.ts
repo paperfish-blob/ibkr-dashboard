@@ -344,6 +344,37 @@ export interface AdrNowResponse {
   error: string;
 }
 
+/** How extended a stock was on one day: % above MA 50 (negative below it),
+ *  its normal daily swing (ATR) as a % of price, and the first over the
+ *  second. `climax`: the chart's "C". */
+export interface ExtendedDay {
+  day: IsoDate;
+  multiple: number;
+  above_pct: number;
+  atr_pct: number;
+  climax: boolean;
+}
+
+/** `before`: the last session before the entry. `peak`: the highest day from
+ *  entry to exit, null before there is one. */
+export interface ExtendedEntry {
+  before: ExtendedDay;
+  peak: ExtendedDay | null;
+}
+
+/** What POST /api/extended returns; null and `failed` as in AdrResponse. */
+export interface ExtendedResponse {
+  values: (ExtendedEntry | null)[];
+  failed: string[];
+}
+
+/** What GET /api/extended/now returns: the last day's. */
+export interface ExtendedNowResponse {
+  ok: boolean;
+  value: ExtendedDay | null;
+  error: string;
+}
+
 /** A tag a position's journal can carry. Entries store `id` ("t" and a
  *  number, never reused), so renaming or moving a tag keeps the positions
  *  that have it. An archived tag isn't offered on new positions but stays
@@ -479,6 +510,10 @@ export const api = {
     post<PriceChangeResponse>("/api/price-change", { days, items }),
   adr: (items: { symbol: string; date: IsoDate }[]): Promise<AdrResponse> => post<AdrResponse>("/api/adr", { items }),
   adrNow: (symbol: string): Promise<AdrNowResponse> => get<AdrNowResponse>(`/api/adr/now?symbol=${encodeURIComponent(symbol)}`),
+  extended: (items: { symbol: string; date: IsoDate; exit: IsoDate | null }[]): Promise<ExtendedResponse> =>
+    post<ExtendedResponse>("/api/extended", { items }),
+  extendedNow: (symbol: string): Promise<ExtendedNowResponse> =>
+    get<ExtendedNowResponse>(`/api/extended/now?symbol=${encodeURIComponent(symbol)}`),
   journal: (): Promise<JournalResponse> => get<JournalResponse>("/api/journal"),
   /** Null back means that left the entry empty, and it was removed. */
   saveJournalEntry: (key: string, tags: string[], note: string): Promise<JournalEntry | null> =>

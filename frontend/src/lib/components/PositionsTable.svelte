@@ -108,8 +108,10 @@
   import SegToggle from "./SegToggle.svelte";
   import BreadthReading from "./BreadthReading.svelte";
   import AdrCell from "./AdrCell.svelte";
+  import ExtendedCell from "./ExtendedCell.svelte";
   import QqqCells from "./QqqCells.svelte";
   import { ensureAdr } from "$lib/adr";
+  import { ensureExtended } from "$lib/extendedAtEntry";
   import { qqqAtEntry } from "$lib/qqqAtEntry";
   import { hasMatch, highlight, noteExcerpt, searchWords } from "$lib/positionSearch";
   import { fmtR, fmtReturn, positionReturn } from "$lib/positionReturn";
@@ -260,15 +262,17 @@
   ];
 
   /** Symbol, Journal, Status, Side, Qty + Price/Amount/Comm./Order ID +
-   *  Realized P&L etc., ADR%, and the two breadth columns when they're
+   *  Realized P&L etc., ADR%, Extended, and the two breadth columns when they're
    *  shown. */
-  const totalCols = $derived((showBreadth ? 18 : 16) + extraCols + extraColumns.length);
-  /** The day band spans everything left of its count, ADR%, breadth and
+  const totalCols = $derived((showBreadth ? 19 : 17) + extraCols + extraColumns.length);
+  /** The day band spans everything left of its count, ADR%, Extended, breadth and
    *  total cells. */
-  const dayRowSpan = $derived(totalCols - (showBreadth ? 5 : 3) - extraCols - extraColumns.length);
+  const dayRowSpan = $derived(totalCols - (showBreadth ? 6 : 4) - extraCols - extraColumns.length);
 
-  // ADR% before each entry, asked for as the rows come in (lib/adr).
+  // ADR% and Extended before each entry, asked for as the rows come in
+  // (lib/adr, lib/extendedAtEntry).
   $effect(() => ensureAdr(positions));
+  $effect(() => ensureExtended(positions));
 
   // The Journal column: each position's tags (at most JOURNAL_CHIPS, then
   // "+N") and a note icon whose tooltip is the note's start.
@@ -502,6 +506,11 @@
                 title="Average daily range: the average of high ÷ low over the 20 trading days before entry, less 1. Worked out from Yahoo's prices"
                 >ADR%</th
               >
+              <th
+                class="num abv"
+                title="How far the price had run above MA 50 the day before entry, counted in the stock's own normal daily swings (ATR). The same figure and dots as on its chart"
+                >Extended</th
+              >
               {#if showBreadth}
                 <th class="num abv" title="% of US stocks above their 50-day average, at the close before entry">ABV/50</th>
                 <th class="num abv" title="% of US stocks above their 200-day average, at the close before entry">ABV/200</th>
@@ -531,6 +540,7 @@
                   {#if group.date}<span class="wd">&middot; {weekdayFull(group.date)}</span>{/if}
                 </td>
                 <td class="day-count num">{group.rows.length}</td>
+                <td class="abv-cell"></td>
                 <td class="abv-cell"></td>
                 {#if showBreadth}
                   {#if breadthOnDays && group.date}
@@ -616,6 +626,7 @@
                 </td>
                 <td class="num dash">{EM_DASH}</td>
                 <AdrCell {p} {currency} />
+                <ExtendedCell {p} />
                 {#if showBreadth}
                   {#if !breadthOnDays && p.open_date}
                     {@render breadthCell(before50(p.open_date), p.open_date, false)}
@@ -666,7 +677,7 @@
                     <td class="num dim">{num(leg.commission) !== 0 ? fmtPriceLike(Math.abs(num(leg.commission)), p.currency, 2) : EM_DASH}</td>
                     <td></td>
                     <td class="num">{leg.pct_of_position !== null ? `${num(leg.pct_of_position).toFixed(1)}%` : EM_DASH}</td>
-                    <td class="abv-cell"></td>
+                    <td class="abv-cell"></td><td class="abv-cell"></td>
                     {#if showBreadth}<td class="abv-cell"></td><td class="abv-cell"></td>{/if}
                     {#if showQqq}<td class="qqq-gap"></td><td class="qqq-gap"></td>{/if}
                     {#if showReturn}<td></td>{/if}

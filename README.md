@@ -329,6 +329,29 @@ table.
 | `POST /api/adr` with `{items: [{symbol, date}]}` | `{days, values, failed}`: a value or null per item, and the symbols Yahoo couldn't be asked about |
 | `GET /api/adr/now?symbol=NET` | `{ok, value, as_of, error}` |
 
+### Extended in the Positions table
+
+**Extended**, after ADR%, is how far the stock had run above its MA 50 when
+you opened the position, in its own normal daily swings: the figure, dot and
+C its chart shows (see [Extended marks](#extended-marks-the-dots-and-the-c)).
+
+- It's the day *before* the entry day, the same rule ADR% and ABV/50 follow.
+  The entry day itself can read much higher, since its figure uses that day's
+  high. A stock under its MA 50 says "below MA 50".
+- Hover a cell for how far above MA 50 that was, the highest it got from entry
+  to exit, and where it is now. The peak uses whole days, so on the exit day it
+  can come after you sold.
+- Prices, loading and "—" work as for ADR%, except that it needs 50 days of
+  prices. A trade's figures are saved to `.cache/extended_entry.json` once it
+  has been closed for 5 days.
+- The backend does the sums for the table and `lib/indicators.ts` for the
+  chart, so a change to one has to be made in the other.
+
+| Endpoint | Returns |
+|---|---|
+| `POST /api/extended` with `{items: [{symbol, date, exit}]}` | `{values, failed}`: per item `{before, peak}`, each `{day, multiple, above_pct, atr_pct, climax}`, or null |
+| `GET /api/extended/now?symbol=NET` | `{ok, value, error}` |
+
 ### QQQ columns in the Positions table
 
 After ABV/50 and ABV/200, two columns show QQQ on the day each position was
@@ -897,6 +920,8 @@ src/ibkr_pnl/
   sources/gateway.py  persistent ib_async connection, reqPnL subscription
   sources/breadth.py  ABV/50 + ABV/200 from trading-dashboard's close parquet
   sources/adr.py      ADR% before each position's entry, from Yahoo's highs and lows
+  sources/extended.py how extended each position's stock was before entry and at most while held
+  sources/entry_store.py  asking Yahoo for those two, and keeping the answers on disk
   cache.py            per-year disk cache + failure backoff
   history.py          per-year downloads, one at a time
   journal.py          journal tags and notes, in data/journal.json
@@ -920,7 +945,9 @@ frontend/
   src/lib/extended.ts                    words and counts for the Extended marks (dots and C): chip, key, hover line
   src/lib/marketPhases.ts                Market Phases, ported from its TradingView script
   src/lib/qqqAtEntry.ts                  QQQ's MA trend and phase on a day, for the table's QQQ columns
-  src/lib/adr.ts, components/AdrCell.svelte  ADR% before entry: loading it, and the table's cell
+  src/lib/adr.ts, components/AdrCell.svelte  ADR% before entry, and the table's cell
+  src/lib/extendedAtEntry.ts, components/ExtendedCell.svelte  Extended before entry, and the table's cell
+  src/lib/entryStore.ts, components/EntryCell.svelte  what those two share: loading, and the cell with its tooltip
   src/lib/breadth.ts, breadthZones.ts     breadth loader; strip colours and levels
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters

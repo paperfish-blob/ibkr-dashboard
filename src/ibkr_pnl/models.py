@@ -352,6 +352,56 @@ class AdrNowResponse(BaseModel):
     error: str = ""
 
 
+class ExtendedItem(AdrItem):
+    """One position to measure: also the day it was closed, None while it's
+    open."""
+
+    exit: date | None = None
+
+
+class ExtendedRequest(BaseModel):
+    """What POST /api/extended takes."""
+
+    items: list[ExtendedItem] = Field(max_length=5000)
+
+
+class ExtendedDay(BaseModel):
+    """How extended a stock was on one day: `above_pct` is % above its 50-day
+    average (negative below it), `atr_pct` its normal daily swing as a % of
+    price, and `multiple` the first over the second. `climax`: the chart's
+    "C"."""
+
+    day: date
+    multiple: float
+    above_pct: float
+    atr_pct: float
+    climax: bool
+
+
+class ExtendedEntry(BaseModel):
+    """`before`: the last session before the entry. `peak`: the highest day
+    from entry to exit, None before there is one."""
+
+    before: ExtendedDay
+    peak: ExtendedDay | None = None
+
+
+class ExtendedResponse(BaseModel):
+    """`values[i]` is items[i]'s, None when Yahoo has no such history; for
+    the symbols in `failed` it isn't known yet, as in AdrResponse."""
+
+    values: list[ExtendedEntry | None] = []
+    failed: list[str] = []
+
+
+class ExtendedNowResponse(BaseModel):
+    """What GET /api/extended/now returns: the last day's reading."""
+
+    ok: bool
+    value: ExtendedDay | None = None
+    error: str = ""
+
+
 class BreadthStatus(BaseModel):
     """What GET /api/breadth/status returns."""
 

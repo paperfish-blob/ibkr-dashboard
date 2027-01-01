@@ -22,6 +22,9 @@ from .models import (
     BreadthHistoryResponse,
     BreadthStatus,
     CompanyInfoResult,
+    ExtendedNowResponse,
+    ExtendedRequest,
+    ExtendedResponse,
     FlexResult,
     JournalEntry,
     JournalEntryRequest,
@@ -40,7 +43,7 @@ from .models import (
     SplitsResult,
     TransactionsResponse,
 )
-from .sources import adr, breadth, company_info, market_data, price_change
+from .sources import adr, breadth, company_info, extended, market_data, price_change
 from .sources.gateway import monitor
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -156,6 +159,19 @@ async def post_adr(body: AdrRequest):
 async def get_adr_now(symbol: str):
     """A symbol's average daily range % over the last 20 finished sessions."""
     return await adr.latest(symbol)
+
+
+@app.post("/api/extended", response_model=ExtendedResponse)
+async def post_extended(body: ExtendedRequest):
+    """How extended each position's stock was the day before its entry, and
+    at most while it was held -- see sources/extended.py."""
+    return await extended.at_entry(body.items)
+
+
+@app.get("/api/extended/now", response_model=ExtendedNowResponse)
+async def get_extended_now(symbol: str):
+    """How extended a symbol is on its last day."""
+    return await extended.latest(symbol)
 
 
 @app.post("/api/price-change", response_model=PriceChangeResponse)

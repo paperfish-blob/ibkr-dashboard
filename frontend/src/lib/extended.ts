@@ -16,6 +16,10 @@ export const EXTENDED_STEPS = [
 ].map((s) => ({ ...s, color: PARABOLIC_COLORS[s.min] }));
 export type ExtendedStep = (typeof EXTENDED_STEPS)[number];
 
+/** The dot a multiple gets, or null under the first step. */
+export const extendedStep = (multiple: number): ExtendedStep | null =>
+  EXTENDED_STEPS.findLast((s) => multiple >= s.min) ?? null;
+
 /** One bar's marks and the numbers behind them. */
 export interface ExtendedBar {
   time: string;
@@ -73,7 +77,7 @@ export function extendedMarks(bars: OHLCVBar[]): ExtendedMarks {
 
 /** "9.4×", cut rather than rounded so 7.96 doesn't read as the next step's
  *  8.0; under MA 50 a multiple says nothing, so it says that instead. */
-export const fmtMultiple = (r: ExtendedReading): string =>
+export const fmtMultiple = (r: Pick<ExtendedReading, "multiple">): string =>
   r.multiple < 0 ? "below MA 50" : `${(Math.floor(r.multiple * 10) / 10).toFixed(1)}×`;
 
 /** "90% above MA 50, normal daily swing 5.7%" */
