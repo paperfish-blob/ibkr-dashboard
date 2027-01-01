@@ -6,8 +6,8 @@ would exhaust the quota and start returning errors, so the API reads from
 here and only goes to IBKR when an entry goes stale.
 
 Windows are calendar-year aligned, which is what makes merging years safe --
-they cannot overlap, so combining them is a plain concatenation. That matters
-because these trades carry no stable unique id (no Trade ID / IB Execution ID
+they cannot overlap, so combining them is a plain concatenation. IBKR doesn't
+always honour that (see _only_year), so it's enforced here. That matters because these trades carry no stable unique id (no Trade ID / IB Execution ID
 in the query), so deduplication would be guesswork.
 """
 
@@ -203,13 +203,27 @@ def _cache_path(config: Settings, year: int) -> Path:
     return config.cache_dir / f"flex_{config.flex_query_id or 'unset'}_{year}.json"
 
 
+def _only_year(result: FlexResult, year: int) -> FlexResult:
+    """The statement without trades from any other year.
+
+    In the first days of January the saved "Year to Date" query still answers
+    with the whole of last year. Kept under the new year, "all" would count
+    every one of those trades twice. Checked on reading as well as on writing,
+    so a file saved before this check is put right too.
+    """
+    trades = [t for t in result.trades if t.trade_date.year == year]
+    if len(trades) == len(result.trades):
+        return result
+    return result.model_copy(update={"trades": trades})
+
+
 def read_cached(year: int, config: Settings | None = None) -> FlexResult | None:
     config = config or settings
     path = _cache_path(config, year)
     if not path.exists():
         return None
     try:
-        return FlexResult.model_validate_json(path.read_text(encoding="utf-8"))
+        return _only_year(FlexResult.model_validate_json(path.read_text(encoding="utf-8")), year)
     except (OSError, ValueError):
         return None
 
@@ -323,7 +337,7 @@ async def get_flex(
         # fd/td is load-bearing, not redundant, since the saved period only
         # ever covers "now".
         window = None if year == date.today().year else year_window(year)
-        result = await flex.fetch(config, window=window)
+        result = _only_year(await flex.fetch(config, window=window), year)
 
     # Only a successful fetch is cached. A failed year must stay retryable --
     # freezing an error as an empty year is the difference between "no trades

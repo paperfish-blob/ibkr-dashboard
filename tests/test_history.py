@@ -545,6 +545,65 @@ class TestCurrentYearUsesTheSavedTemplate:
         assert seen_window == (date(past_year, 1, 1), date(past_year, 12, 31))
 
 
+class TestEachYearKeepsOnlyItsOwnTrades:
+    """On 1 January 2027 the "Year to Date" query still answered with all of
+    2026. Saved as 2027 beside the real 2026, "all" counted every trade twice."""
+
+    LAST_YEAR = [trade(date(2026, 1, 7), "100"), trade(date(2026, 12, 31), "-30")]
+
+    def _setup(self, tmp_path, monkeypatch, answer):
+        from ibkr_pnl import cache as cache_mod
+
+        class NewYearsDay(date):
+            @classmethod
+            def today(cls):
+                return cls(2027, 1, 1)
+
+        async def fetch(config, window=None):
+            return FlexResult(ok=True, trades=answer, fetched_at=datetime.now())
+
+        monkeypatch.setattr(cache_mod, "date", NewYearsDay)
+        monkeypatch.setattr("ibkr_pnl.config.date", NewYearsDay)
+        monkeypatch.setattr(cache_mod.flex, "fetch", fetch)
+        for state in (cache_mod._failed_at, cache_mod._failures, cache_mod._last_error):
+            state.clear()
+        config = Settings(cache_dir=tmp_path, flex_token="t", flex_query_id="q")
+        stored = FlexResult(ok=True, trades=self.LAST_YEAR, fetched_at=datetime.now())
+        cache_mod._write_cache(stored, 2026, config)
+        return cache_mod, config
+
+    def test_last_years_trades_are_not_saved_under_the_new_year(self, tmp_path, monkeypatch):
+        import asyncio
+
+        cache_mod, config = self._setup(tmp_path, monkeypatch, self.LAST_YEAR)
+        result, years = asyncio.run(cache_mod.get_period("all", config=config))
+
+        assert years == [2027, 2026]
+        assert [t.realized_pnl for t in result.trades] == [Decimal("100"), Decimal("-30")]
+        assert '"trades":[]' in cache_mod._cache_path(config, 2027).read_text()
+
+    def test_a_file_saved_before_the_check_is_put_right(self, tmp_path, monkeypatch):
+        import asyncio
+
+        cache_mod, config = self._setup(tmp_path, monkeypatch, [])
+        bad = FlexResult(ok=True, trades=self.LAST_YEAR, fetched_at=datetime.now())
+        cache_mod._write_cache(bad, 2027, config)
+
+        result, _ = asyncio.run(cache_mod.get_period("all", config=config))
+        assert len(result.trades) == 2
+
+    def test_the_new_years_own_trades_are_kept(self, tmp_path, monkeypatch):
+        import asyncio
+
+        new = trade(date(2027, 1, 1), "7")
+        cache_mod, config = self._setup(tmp_path, monkeypatch, [*self.LAST_YEAR, new])
+
+        result = asyncio.run(cache_mod.get_flex(2027, config=config))
+        assert result.trades == [new]
+        merged, _ = asyncio.run(cache_mod.get_period("all", config=config))
+        assert len(merged.trades) == 3
+
+
 class TestWindowValidation:
     def test_rejects_a_window_longer_than_flex_allows(self):
         """Caught locally rather than spending a request to be told no.

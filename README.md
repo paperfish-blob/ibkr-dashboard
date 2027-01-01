@@ -184,11 +184,14 @@ A year is downloaded once and kept. A closed year can never change, so it is
 never re-fetched; only the current year keeps a TTL. Once downloaded, a year
 appears in the period selector on Overview and Transactions.
 
-Two details that are easy to get wrong:
+Three details that are easy to get wrong:
 
 - **The current year's window ends today, not Dec 31.** IBKR rejects a window
   ending in the future with `error 1001: Statement could not be generated at
   this time`, which reads exactly like throttling and is not.
+- **Early January still gets last year.** For a day or more after New Year,
+  IBKR answers "year to date" with the whole of last year. Each year's file
+  keeps only its own trades, so All doesn't count them twice.
 - **Failures back off, doubling.** IBKR answers a burst with error 1001 and
   answers persistence with `error 1025: Too many failed attempts` — a lockout
   that further attempts keep alive. A failed year is therefore left alone for

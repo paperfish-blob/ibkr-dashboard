@@ -43,29 +43,6 @@ def get(base: str, path: str, timeout: int = 90):
         return json.load(r)
 
 
-def load_positions(base: str) -> tuple[dict, list[int]]:
-    """Every downloaded year's positions, and the years whose statement holds
-    another year's trades. Early in January IBKR can still answer "year to
-    date" with last year, and "all" then counts last year twice; so those
-    years are left out and the positions rebuilt from the others' trades, with
-    the app's own code."""
-    data = get(base, "/api/positions?period=all&carry_in=exclude")
-    wrong = []
-    newest = max(data["years_covered"], default=0)
-    if newest:
-        days = [l["trade_date"] for p in get(base, f"/api/positions?period={newest}")["positions"] for l in p["entry_legs"] + p["exit_legs"]]
-        if any(d[:4] != str(newest) for d in days):
-            wrong = [newest]
-            sys.path.insert(0, str(ROOT / "src"))
-            from ibkr_pnl.models import FlexResult
-            from ibkr_pnl.positions import build_positions, filter_carry_in
-
-            trades = [t for y in sorted(data["years_covered"], reverse=True) if y != newest for t in get(base, f"/api/history/{y}/raw")["trades"]]
-            built = build_positions(FlexResult(ok=True, trades=trades))
-            data["positions"] = [p.model_dump(mode="json") for p in filter_carry_in(built, "exclude")]
-    return data, wrong
-
-
 def num(x) -> float:
     return float(x or 0)
 
@@ -461,15 +438,12 @@ def main() -> int:
         ap.error("the period ends before it starts")
 
     try:
-        data, wrong = load_positions(base)
+        data = get(base, "/api/positions?period=all&carry_in=exclude")
     except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
         print(f"Can't reach {base}: {e}. Start it from the project folder: uv run uvicorn ibkr_pnl.server:app --port 9001", file=sys.stderr)
         return 1
     if not data["flex_ok"]:
         print(f"Warning: the current year couldn't be refreshed ({data['flex_error']}); results use what's downloaded.\n")
-    if wrong:
-        print(f"Warning: the {wrong[0]} statement holds another year's trades, so the app counts them twice under All. It's left out here. "
-              "In the app, look at single years, not All.\n")
     raw = [p for p in data["positions"] if p["asset_category"] != "CASH" and not p["is_carry_in"] and p["open_date"]]
     currencies = {p["currency"] for p in raw if lo <= p["open_date"] <= hi}
     if len(currencies) > 1:
@@ -555,7 +529,7 @@ def main() -> int:
 """)
 
     years = [y for y in sorted({t.day[:4] for t in scope}) if sum(t.day[:4] == y and t.exit_day[:4] == y for t in scope) >= MIN_TRADES]
-    whole = a.period == "all" and not wrong
+    whole = a.period == "all"
     print("## Positions Simulate links\n")
     shown = best + [r for r in combos[:3]]
     for r in shown:
