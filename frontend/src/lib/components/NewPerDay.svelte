@@ -16,6 +16,7 @@
    * Pointing at a choice of the switch explains it, with where the same
    * three positions of one day would land.
    */
+  import PnlBars from "./PnlBars.svelte";
   import SegToggle from "./SegToggle.svelte";
   import type { Position } from "$lib/api";
   import { BUCKETS, EARLY, bucketName, bucketOf, halfName, type DayPick, type DayPlace } from "$lib/dayOrder";
@@ -138,10 +139,9 @@
   const bars = $derived(
     BUCKETS.map((b) => {
       const list = rows.filter((r) => bucketOf(r.place, view) === b);
-      return { b, name: bucketName(view, b), days: new Set(list.map((r) => r.day)).size, ...tally(list.map((r) => r.pnl)) };
+      return { key: b, name: bucketName(view, b), days: new Set(list.map((r) => r.day)).size, ...tally(list.map((r) => r.pnl)) };
     }),
   );
-  const barExtent = $derived(extentOf(bars.map((b) => b.pnl)));
 
   const months = $derived(monthAxis(new Set(rows.map((r) => r.month))));
   const perMonth = $derived(
@@ -153,7 +153,6 @@
   );
   const monthExtent = $derived(extentOf(perMonth.flatMap((m) => m.halves.map((h) => h.pnl))));
 
-  const isBar = (b: number) => selected?.by === view && selected.bucket === b;
   const isHalf = (month: string, late: boolean) => selected?.by === "month" && selected.month === month && selected.late === late;
 
   const whole = (v: number) => fmtMoneyWhole(v, currency);
@@ -242,58 +241,14 @@
           {/if}
         </div>
       </div>
-      <div class="scroll">
-        <div class="grid places" role="group" aria-label="Realized P&L by place in the day">
-          <span class="row-k"></span>
-          {#each bars as b (b.b)}
-            <button
-              class="col"
-              class:sel={isBar(b.b)}
-              class:dim={selected?.by === view && !isBar(b.b)}
-              disabled={!b.n}
-              aria-label="{b.name}: {count(b.n, 'position')}, {whole(b.pnl)}"
-              aria-pressed={isBar(b.b)}
-              onclick={() => onSelect?.(isBar(b.b) ? null : { by: view, bucket: b.b })}
-            >
-              <span class="up" style:height="{barExtent.up + 20}px">
-                {#if b.n && b.pnl >= 0}
-                  <em class={toneOf(b.pnl)}>{whole(b.pnl)}</em>
-                  <i class="bar pos" style:height="{Math.max(b.pnl * barExtent.per, 2)}px"></i>
-                {/if}
-              </span>
-              <span class="dn" style:height="{barExtent.dn + 20}px">
-                {#if b.n && b.pnl < 0}
-                  <i class="bar neg" style:height="{Math.max(-b.pnl * barExtent.per, 2)}px"></i>
-                  <em class="neg">{whole(b.pnl)}</em>
-                {:else if !b.n}
-                  <span class="none">none</span>
-                {/if}
-              </span>
-            </button>
-          {/each}
-
-          <span class="row-k"></span>
-          {#each bars as b (b.b)}<span class="name">{b.name}</span>{/each}
-          <span class="row-k line">Positions</span>
-          {#each bars as b (b.b)}
-            <span class="cell line" class:nil={!b.n}>{b.n ? (view === "busy" ? `${b.n} on ${count(b.days, "day")}` : b.n) : "—"}</span>
-          {/each}
-          <span class="row-k line" title="Positions with P&amp;L above $0 · below $0">Won · lost</span>
-          {#each bars as b (b.b)}
-            <span class="cell line" class:nil={!b.n}>
-              {#if b.n}<span class="pos">{b.wins}</span> · <span class="neg">{b.losses}</span>{:else}—{/if}
-            </span>
-          {/each}
-          <span class="row-k line">Win rate</span>
-          {#each bars as b (b.b)}<span class="cell line" class:nil={!b.n}>{b.n ? pct(b) : "—"}</span>{/each}
-          <span class="row-k line" title="Average win $ ÷ average loss $">Avg R:R</span>
-          {#each bars as b (b.b)}<span class="cell line" class:nil={avgRR(b) === null}>{rr(b)}</span>{/each}
-          <span class="row-k line" title="Realized P&amp;L ÷ positions">Per position</span>
-          {#each bars as b (b.b)}
-            <span class="cell line money {b.n ? toneOf(b.pnl) : 'nil'}">{b.n ? whole(b.pnl / b.n) : "—"}</span>
-          {/each}
-        </div>
-      </div>
+      <PnlBars
+        label="Realized P&L by place in the day"
+        {bars}
+        countText={view === "busy" ? (b) => `${b.n} on ${count(bars.find((x) => x.key === b.key)?.days ?? 0, "day")}` : undefined}
+        {currency}
+        selected={selected?.by === view ? selected.bucket : null}
+        onSelect={(b) => onSelect?.(b === null ? null : { by: view, bucket: b })}
+      />
 
       <div class="chart-head second">
         <div class="chart-title">Month by month</div>
@@ -564,13 +519,9 @@
     display: grid;
     font-variant-numeric: tabular-nums;
   }
-  .grid.places {
-    grid-template-columns: 100px repeat(5, minmax(76px, 1fr));
-    /* As wide as its columns: the sticky row names stop at the grid's own edge. */
-    min-width: calc(100px + 5 * 76px);
-  }
   .grid.months {
     grid-template-columns: 100px repeat(var(--cols), minmax(64px, 1fr));
+    /* As wide as its columns: the sticky row names stop at the grid's own edge. */
     min-width: calc(100px + var(--cols) * 64px);
   }
   .row-k {
@@ -670,19 +621,6 @@
     box-shadow:
       0 0 0 2px var(--surface),
       0 0 0 4px var(--ink);
-  }
-  .col em {
-    font-style: normal;
-    font-size: var(--text-xs);
-    font-weight: var(--weight-semibold);
-    line-height: 16px;
-    margin: 2px 0;
-    white-space: nowrap;
-  }
-  .none {
-    margin-top: 4px;
-    font-size: var(--text-2xs);
-    color: var(--dim-35);
   }
   .name {
     padding: 8px 0 10px;

@@ -495,7 +495,7 @@ export const statsSymbols = persisted<string[]>("ibkr.posStats.symbols", []);
 /** What the Positions Stats histogram measures each position in: R (its
  *  P&L ÷ the average loss, lib/positionReturn averageLoss) or % of what it
  *  cost to open. */
-export type StatsUnit = "r" | "pct";
+export type StatsUnit = "r" | "pct" | "adr";
 export const statsUnit = persisted<StatsUnit>("ibkr.posStats.unit", "r");
 /** Which QQQ market phase the Positions Stats phase card groups each
  *  position by: as it looked on its day -- bought or sold, by statsGroupBy

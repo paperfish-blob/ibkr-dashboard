@@ -8,11 +8,13 @@
    * statsSymbols), so filtering here never changes the Positions page.
    * Each position is measured in R by default -- its P&L ÷ 1R, the average
    * loss of the positions shown, so the average win lands on the Avg R:R
-   * -- or, by the card's switch (statsUnit), as a % of what it cost.
+   * -- or, by the card's switch (statsUnit), as a % of what it cost, or as
+   * that % ÷ the stock's ADR% (lib/adr).
    * Under it, NewPerDay: how many positions are opened a day, and how the
    * day's 1st, 2nd, 3rd... do, or days with 1, 2, 3... of them
    * (statsDayView), always by entry day and by the order before filtering
    * (lib/dayOrder).
+   * Then AdrRanges: the results by the stock's ADR% before the entry.
    * Then PhaseMonthly: win rate, P&L and positions per month for each
    * QQQ market phase, the phase either as it looked on the day or as drawn
    * today (statsPhaseView).
@@ -42,8 +44,10 @@
   import PositionsBrowser from "$lib/components/PositionsBrowser.svelte";
   import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
+  import AdrRanges from "$lib/components/AdrRanges.svelte";
   import NewPerDay from "$lib/components/NewPerDay.svelte";
   import PhaseMonthly, { inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
+  import { ADR_RANGES, adrAtEntry, adrFailed, adrRangeOf, ensureAdr, splitByAdr } from "$lib/adr";
   import { dayPickLabel, dayPlaces, inDayPick, type DayPick } from "$lib/dayOrder";
   import { fmtMonthLong } from "$lib/monthAxis";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
@@ -108,14 +112,18 @@
     statsFilter.set("closed");
     statsCarryInOnly.set(false);
     statsSymbols.set([]);
-    selectedBin = null;
-    phasePick = null;
-    dayPick = null;
+    clearPicks();
     goto("/positions/stats", { replaceState: true, noScroll: true, keepFocus: true });
   }
   let selectedBin = $state<number | null>(null);
   let phasePick = $state<PhasePick | null>(null);
   let dayPick = $state<DayPick | null>(null);
+  /** A range of ADR_RANGES. */
+  let adrPick = $state<number | null>(null);
+  /** One chart's bar is picked at a time. */
+  function clearPicks() {
+    selectedBin = phasePick = dayPick = adrPick = null;
+  }
   if (browser) handleReset(page.url);
   afterNavigate(({ to }) => {
     if (to) handleReset(to.url);
@@ -152,6 +160,9 @@
     $statsUnit === "pct" ? counted.filter((p) => p.is_open && positionReturn(p) === null).length : 0,
   );
   const leftOut = $derived(counted.length - pool.length - leftOutOpen);
+  // In ADR only the histogram leaves out the ones without an ADR%: the
+  // other cards still count them.
+  $effect(() => ensureAdr(counted));
   const what = $derived(WHAT[$statsFilter]);
 
   const symbolCounts = $derived.by(() => {
@@ -182,7 +193,14 @@
   // 1R follows the year and the filters: the average loss of what's shown.
   // The outlines before filtering are measured with the same 1R.
   const oneR = $derived(averageLoss(shown));
+  const adrSplit = $derived(splitByAdr(shown, $adrAtEntry, $adrFailed));
+  const openInAdr = $derived($statsUnit === "adr" ? adrSplit.known.filter(({ p }) => p.is_open).length : 0);
   function measure(list: typeof shown): ReturnItem[] {
+    if ($statsUnit === "adr")
+      return splitByAdr(list, $adrAtEntry, $adrFailed).known.flatMap(({ p, adr }) => {
+        const ret = positionReturn(p);
+        return ret === null ? [] : [{ p, v: ret / adr }];
+      });
     if ($statsUnit === "pct") return list.map((p) => ({ p, v: positionReturn(p)! }));
     if (oneR === null) return [];
     return list.map((p) => ({ p, v: num(p.realized_pnl) / oneR }));
@@ -203,6 +221,7 @@
 
   // The picked bar's positions, newest first as the API sends them.
   const selected = $derived.by(() => {
+    if (adrPick !== null) return adrSplit.known.filter((x) => adrRangeOf(x.adr) === adrPick).map((x) => x.p);
     if (dayPick) {
       const pick = dayPick;
       return shown.filter((p) => inDayPick(p, pick, places));
@@ -215,14 +234,22 @@
       ? []
       : items.filter((it) => binOf(it.v, $statsUnit) === selectedBin).map((it) => it.p);
   });
+  /** The picked bar's name, for the two cards whose chip is plain. */
+  const pickLabel = $derived(
+    adrPick !== null ? `ADR% ${ADR_RANGES[adrPick].name.toLowerCase()}` : dayPick ? dayPickLabel(dayPick) : null,
+  );
   const pickZone = $derived(phasePick ? zoneOf(MARKET_PHASES, phasePick.phase ?? undefined) : null);
   function selectBin(bin: number | null) {
+    clearPicks();
     selectedBin = bin;
-    if (bin !== null) phasePick = dayPick = null;
   }
   function selectDay(pick: DayPick | null) {
+    clearPicks();
     dayPick = pick;
-    if (pick) selectedBin = phasePick = null;
+  }
+  function selectAdr(range: number | null) {
+    clearPicks();
+    adrPick = range;
   }
   function setDayView(view: StatsDayView) {
     if (view === $statsDayView) return;
@@ -231,8 +258,8 @@
     if (dayPick?.by !== "month") dayPick = null;
   }
   function selectPhase(pick: PhasePick | null) {
+    clearPicks();
     phasePick = pick;
-    if (pick) selectedBin = dayPick = null;
   }
   function setUnit(unit: StatsUnit) {
     if (unit === $statsUnit) return;
@@ -311,7 +338,9 @@
       filtered={isFiltered}
       {currency}
       {leftOut}
-      {leftOutOpen}
+      leftOutOpen={$statsUnit === "adr" ? openInAdr : leftOutOpen}
+      noAdr={adrSplit.none}
+      adrWaiting={adrSplit.loading + adrSplit.failed}
       {what}
       selected={selectedBin}
       onSelect={selectBin}
@@ -337,6 +366,9 @@
     />
 
     <div class="gap"></div>
+    <AdrRanges split={adrSplit} {what} {currency} selected={adrPick} onSelect={selectAdr} />
+
+    <div class="gap"></div>
     <PhaseMonthly
       positions={shown}
       {what}
@@ -349,11 +381,11 @@
     />
 
     <div class="gap"></div>
-    {#if dayPick}
+    {#if pickLabel}
       <div class="picked">
         <span class="chip" style:--ink="var(--accent)">
-          <i class="ph"></i>{dayPickLabel(dayPick)}
-          <button class="x" onclick={() => (dayPick = null)} aria-label="Show every bar">×</button>
+          <i class="ph"></i>{pickLabel}
+          <button class="x" onclick={clearPicks} aria-label="Show every bar">×</button>
         </span>
         <span class="meta">
           {selected.length} position{selected.length === 1 ? "" : "s"} ·

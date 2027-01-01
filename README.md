@@ -434,13 +434,22 @@ card picks the unit, and the page remembers it:
   Carry-in only. Under Entry date carry-ins are left out of every chart on
   this page, R included (see [Carry-ins](#carry-ins)).
 
-Either way it's before commission, like the P&L itself, and cash
+- **ADR** is that % of cost ÷ the stock's [ADR%](#adr-in-the-positions-table)
+  before you opened the position, so −1 is a loss as big as the stock's
+  normal day and +2 a gain of two of them. It shows whether your stops sit
+  inside a stock's normal movement. Bars are a quarter wide from −1.25 to
+  +3. Carry-ins, open positions and stocks without an ADR% are left out of
+  this chart only, and the card says how many.
+
+Each way it's before commission, like the P&L itself, and cash
 conversions aren't counted.
 
 - Dashed lines mark the average loss and the average win. In R the summary
   under the chart says how many losses stayed within 1R, how many went past
   2R, how many positions made 5R or more and what the total would be without
-  them; in % of cost, losses within −3% and positions at +10% or more.
+  them; in % of cost, losses within −3% and positions at +10% or more;
+  in ADR, losses within half a normal day, losses past a full day, and wins
+  of a full day or more.
 - Hover a bar for how many positions it holds, their share and their P&L.
   Click it to list those positions below, in the same table as the
   Positions page, with **Return** (% of cost) and **R** columns added. Click
@@ -477,6 +486,22 @@ Click a bar in either to list its positions below.
 - The day is always the one you opened the position on, also with **Group
   by** on Exit date. A carry-in's isn't known, so it's left out, with a line
   saying how many.
+
+### Results by ADR%
+
+Next, a card asks whether you do better in calm stocks or fast ones. It
+groups the same positions by the stock's
+[ADR%](#adr-in-the-positions-table) before you opened them: under 4%, 4 to
+6%, 6 to 8%, 8 to 10%, and 10% or more (a stock at exactly 6% is in 6 to
+8%).
+
+- Each range has a Realized P&L bar with its positions, won · lost, win
+  rate, Avg R:R, P&L per position and **Biggest win**, which shows when one
+  trade makes a range look good. Click a bar to list its positions below.
+- On top are the typical ADR% of all of them, of your winners and of your
+  losers. They're medians: half were lower, half higher.
+- It follows the year, the symbols and the filters. Positions without an
+  ADR% are left out, with a line saying how many.
 
 ### By QQQ market phase
 
@@ -877,6 +902,8 @@ frontend/
   src/routes/positions/journal/   Positions Journal: the journal's tag settings
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters
   src/lib/components/NewPerDay.svelte     Positions Stats' card: P&L by order in the day, by how busy it was, and by month
+  src/lib/components/AdrRanges.svelte     Positions Stats' card: results by the stock's ADR% before entry
+  src/lib/components/PnlBars.svelte       P&L bars with a table under them, for the two cards above
   src/lib/components/PhaseMonthly.svelte  Positions Stats' card: win rate, P&L and positions per month by QQQ phase
   src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
   src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital

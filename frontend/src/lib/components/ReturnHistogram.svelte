@@ -2,7 +2,7 @@
   import type { Position as ModPosition } from "$lib/api";
   import type { StatsUnit } from "$lib/stores";
 
-  /** A position with what it measured, in the histogram's unit: R or %. */
+  /** A position with what it measured, in the histogram's unit: R, % or ADR. */
   export interface ReturnItem {
     p: ModPosition;
     v: number;
@@ -20,6 +20,7 @@
   export const SCALES: Record<StatsUnit, Scale> = {
     pct: { lo: -10, hi: 10, step: 1, ticks: [-10, -5, 0, 5, 10], suffix: "%" },
     r: { lo: -4, hi: 10, step: 0.5, ticks: [-4, -2, -1, 0, 1, 2, 3, 5, 10], suffix: "R" },
+    adr: { lo: -1.5, hi: 3, step: 0.25, ticks: [-1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3], suffix: "" },
   };
   const binCount = (s: Scale) => Math.round((s.hi - s.lo) / s.step) + 1;
 
@@ -37,13 +38,14 @@
 
   const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 
-  /** "−1% to 0%", "−3.5R or worse", "+10R or more". */
+  /** "−1% to 0%", "−3.5R or worse", "+10R or more", "−0.5 to −0.25 ADR". */
   export function binLabel(bin: number, unit: StatsUnit): string {
     const s = SCALES[unit];
     const at = (i: number) => `${signed(s.lo + i * s.step)}${s.suffix}`;
-    if (bin === 0) return `${at(1)} or worse`;
-    if (bin === binCount(s) - 1) return `${at(bin)} or more`;
-    return `${at(bin)} to ${at(bin + 1)}`;
+    const end = unit === "adr" ? " ADR" : "";
+    if (bin === 0) return `${at(1)}${end} or worse`;
+    if (bin === binCount(s) - 1) return `${at(bin)}${end} or more`;
+    return `${at(bin)} to ${at(bin + 1)}${end}`;
   }
 </script>
 
@@ -52,7 +54,9 @@
    * How big the wins and losses are, one bar per slice of `unit`: in R,
    * each position's P&L ÷ `oneR` (the average loss, so the average loss
    * sits at −1R and the average win at the Avg R:R); in %, its P&L as a %
-   * of what it cost to open. Losses red, wins green. Bars keep the scale
+   * of what it cost to open; in ADR, that % ÷ the stock's average daily
+   * range % before the entry (lib/adr), so −1 is a loss as big as its
+   * normal day. Losses red, wins green. Bars keep the scale
    * of `base` (every position before the page's filters), so a filter
    * visibly shrinks them, and while `filtered` a dashed outline shows each
    * bar's size before filtering. Clicking a bar picks it (onSelect);
@@ -61,7 +65,7 @@
   import type { Snippet } from "svelte";
   import SegToggle from "./SegToggle.svelte";
   import { fmtMoney, fmtMoneyWhole, fmtPriceLike, num, toneOf } from "$lib/format";
-  import { fmtR, fmtReturn } from "$lib/positionReturn";
+  import { fmtAdr, fmtR, fmtReturn } from "$lib/positionReturn";
 
   interface Props {
     /** The positions to show, after the page's filters. */
@@ -83,6 +87,10 @@
     leftOut?: number;
     /** How many open positions have no % (not finished), for the note. */
     leftOutOpen?: number;
+    /** In ADR: how many have no ADR% at all, and how many are still to come
+     *  from Yahoo (or couldn't be had this time). */
+    noAdr?: number;
+    adrWaiting?: number;
     /** What the positions are, by the page's status switch: "closed
      *  positions", "open positions" or "positions". */
     what?: string;
@@ -90,7 +98,7 @@
      *  positions (Positions Simulate: the actual ones): the caption's
      *  sentence and the tooltip row's name. Outlines then always show. */
     outline?: { caption: string; row: string };
-    /** Shows the R / % of cost switch. */
+    /** Shows the R / % of cost / ADR switch. */
     showUnits?: boolean;
     /** Replaces the "1R = ..." line. */
     oneRNote?: string;
@@ -108,6 +116,8 @@
     banner,
     leftOut = 0,
     leftOutOpen = 0,
+    noAdr = 0,
+    adrWaiting = 0,
     what = "closed positions",
     outline,
     showUnits = true,
@@ -118,12 +128,14 @@
   const UNITS = [
     { value: "r", label: "R" },
     { value: "pct", label: "% of cost" },
+    { value: "adr", label: "ADR" },
   ];
   const isR = $derived(unit === "r");
+  const isAdr = $derived(unit === "adr");
   const scale = $derived(SCALES[unit]);
   const nBins = $derived(binCount(scale));
   const BINS = $derived(Array.from({ length: nBins }, (_, i) => i));
-  const fmtV = (v: number) => (isR ? fmtR(v) : fmtReturn(v));
+  const fmtV = (v: number) => (isR ? fmtR(v) : isAdr ? fmtAdr(v) : fmtReturn(v));
   const pnlOf = (it: ReturnItem) => num(it.p.realized_pnl);
 
   function byBin(list: ReturnItem[]): ReturnItem[][] {
@@ -149,10 +161,10 @@
   );
 
   // The summary: how many losses stayed small, how many wins got big.
-  const SMALL_LOSS = $derived(isR ? -1 : -3);
-  const BIG_WIN = $derived(isR ? 5 : 10);
+  const SMALL_LOSS = $derived(isR ? -1 : isAdr ? -0.5 : -3);
+  const BIG_WIN = $derived(isR ? 5 : isAdr ? 1 : 10);
   const smallLosses = $derived(losses.filter((it) => it.v >= SMALL_LOSS).length);
-  const bigLosses = $derived(losses.filter((it) => it.v < -2).length);
+  const bigLosses = $derived(losses.filter((it) => it.v < (isAdr ? -1 : -2)).length);
   const bigWins = $derived(items.filter((it) => it.v >= BIG_WIN));
   const bigWinPnl = $derived(sumPnl(bigWins));
   const total = $derived(sumPnl(items));
@@ -193,12 +205,15 @@
 <div class="panel">
   <div class="hd">
     <div class="hd-left">
-      <div class="eyebrow">{isR ? "R per position" : "Return per position"}</div>
+      <div class="eyebrow">{isR ? "R per position" : isAdr ? "Return in ADR per position" : "Return per position"}</div>
       <div class="title">How big your wins and losses are</div>
       <div class="caption">
         {#if isR}
           Realized P&amp;L in R, half an R per bar, where 1R is the average loss of the positions shown. Losses red, wins
           green. The end bars hold everything past −4R and +10R.
+        {:else if isAdr}
+          Realized P&amp;L as a % of what you paid, ÷ the stock's ADR% before you opened it: −1 is a loss as big as its
+          normal day. A quarter per bar. Losses red, wins green. The end bars hold everything past −1.25 and +3.
         {:else}
           Realized P&amp;L as a % of what you paid, one bar per percent. Losses red, wins green. The end bars hold
           everything past ±10%.
@@ -226,7 +241,7 @@
   {@render banner?.()}
 
   <div class="body">
-    <div class="plot" onmouseleave={() => (hovered = null)} role="group" aria-label="Positions by {isR ? 'R' : 'return'}">
+    <div class="plot" onmouseleave={() => (hovered = null)} role="group" aria-label="Positions by {isR ? 'R' : isAdr ? 'return in ADR' : 'return'}">
       {#each BINS as bin (bin)}
         {@const n = bins[bin].length}
         {@const before = baseBins[bin].length}
@@ -289,19 +304,23 @@
         None of these positions lost money, so there's no average loss to measure 1R by. Switch to % of cost to see
         them.
       {:else if items.length === 0}
-        No {what} match these filters.
+        {isAdr && adrWaiting ? "Waiting for prices from Yahoo…" : `No ${what} ${isAdr ? "with an ADR% " : ""}match these filters.`}
       {:else}
         {#if isR}
           <b>{smallLosses} of {losses.length}</b> loss{losses.length === 1 ? "" : "es"} stayed within 1R
           ({fmtWhole(-(oneR ?? 0))}) and <b>{bigLosses}</b> went past 2R;
           <b>{bigWins.length}</b> position{bigWins.length === 1 ? "" : "s"} made 5R or more{#if bigWins.length},
             together <b class={toneOf(bigWinPnl)}>{fmtWhole(bigWinPnl)}</b>{/if}.
+        {:else if isAdr}
+          <b>{smallLosses} of {losses.length}</b> loss{losses.length === 1 ? "" : "es"} stayed within half the stock's normal
+          day and <b>{bigLosses}</b> went past a full day; <b>{bigWins.length} of {wins.length}</b>
+          win{wins.length === 1 ? "" : "s"} made a full day or more.
         {:else}
           <b>{smallLosses}</b> loss{smallLosses === 1 ? " was" : "es"} (of {losses.length}) cut between 0 and −3%, and
           <b>{bigWins.length}</b> position{bigWins.length === 1 ? "" : "s"} made +10% or more{#if bigWins.length},
             together <b class={toneOf(bigWinPnl)}>{fmtWhole(bigWinPnl)}</b>{/if}.
         {/if}
-        {#if bigWins.length && bigWinPnl > total}
+        {#if !isAdr && bigWins.length && bigWinPnl > total}
           Without them the total would be <b class={toneOf(total - bigWinPnl)}>{fmtWhole(total - bigWinPnl)}</b>
           instead of <b class={toneOf(total)}>{fmtWhole(total)}</b>: a few big wins carry it.
         {/if}
@@ -312,7 +331,22 @@
           </span>
         {/if}
       {/if}
-      {#if !isR && leftOut + leftOutOpen > 0}
+      {#if isAdr && noAdr + leftOutOpen + (items.length ? adrWaiting : 0) > 0}
+        <span class="sub">
+          {#if noAdr > 0}
+            {noAdr} position{noAdr === 1 ? " is" : "s are"} left out: the entry day isn't known, or Yahoo doesn't have 20
+            trading days of prices before it.
+          {/if}
+          {#if leftOutOpen > 0}
+            {leftOutOpen} open position{leftOutOpen === 1 ? " is" : "s are"} left out: not finished.
+          {/if}
+          {#if adrWaiting > 0 && items.length}
+            {adrWaiting} more {adrWaiting === 1 ? "is" : "are"} waiting for prices from Yahoo.
+          {/if}
+          In R they're counted.
+        </span>
+      {/if}
+      {#if unit === "pct" && leftOut + leftOutOpen > 0}
         <span class="sub">
           {#if leftOut > 0}
             {leftOut} closed position{leftOut === 1 ? " is" : "s are"} left out: opened before the loaded statements, so

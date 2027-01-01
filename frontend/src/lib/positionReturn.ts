@@ -55,6 +55,12 @@ export function fmtR(r: number): string {
   return signed1(r, "R");
 }
 
+/** "+1.6 ADR" / "−0.4 ADR": a return ÷ the stock's ADR%, so 1 ADR is a
+ *  move as big as its normal day. */
+export function fmtAdr(v: number): string {
+  return signed1(v, " ADR");
+}
+
 /** One decimal with its sign; one that rounds to zero shows none. */
 function signed1(v: number, suffix: string): string {
   const s = Math.abs(v).toFixed(1);
