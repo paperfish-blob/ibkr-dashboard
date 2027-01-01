@@ -41,11 +41,11 @@
     calcEMA,
     calcSMA,
     absolutePriceStrength,
-    parabolicAlerts,
     APS_COLORS,
     PARABOLIC_COLORS,
   } from "$lib/indicators";
   import { fmtShortDate } from "$lib/format";
+  import { EXTENDED_STEPS, climaxRule, extendedAbout, extendedMarks, fmtMultiple, readingText } from "$lib/extended";
   import { chartBackground, fmtMove, type BackgroundZone, type ChartBackgroundChoice } from "$lib/chartBackgrounds";
 
   /** A buy to draw as a short dashed line at its own price. */
@@ -112,7 +112,9 @@
     dailyHistory?: OHLCVBar[];
     /** Absolute Price Strength columns along the bottom of the pane. */
     apsPane?: boolean;
-    /** Climax ("C") and parabolic tier markers above the bars. */
+    /** Climax ("C") and parabolic tier markers above the bars. The legend
+     *  then gets an Extended chip that opens their key, and hovering a day
+     *  says how stretched it was. */
     extendedAlerts?: boolean;
     /** Hide the bottom date axis -- for a chart stacked directly above
      *  another that shares its exact range (e.g. the position detail
@@ -210,7 +212,9 @@
     return new Date(t * 1000).toISOString().slice(0, 10);
   }
 
-  const showAlerts = $derived(extendedAlerts);
+  // The Extended marks (lib/extended), or null when they're off.
+  const ext = $derived(extendedAlerts && history?.length ? extendedMarks(history) : null);
+  let extOpen = $state(false);
 
   // The background (lib/chartBackgrounds), worked out when the chart
   // builds. Per chart bar: its zone and, for a background made of
@@ -249,9 +253,28 @@
   });
   $effect(() => {
     if (!bg) keyOpen = false;
+    if (!ext) extOpen = false;
   });
+  // The hovered day's Extended reading. Over a background, which has a line
+  // of its own, only a day with a mark gets this second one.
+  const hoverExt = $derived.by(() => {
+    const d = hoverTime === null ? null : (ext?.byTime.get(hoverTime) ?? null);
+    return d && (!bg || d.step || d.climax) ? d : null;
+  });
+  // The legend wraps to more rows in a narrow panel; what opens under it
+  // starts below its last one.
+  let legendH = $state(18);
+  const underLegend = $derived(Math.max(26, legendH + 8));
   const noZoneDays = $derived(keyCounts?.get("") ?? 0);
-  const openKey = () => (keyOpen = !keyOpen);
+  // Both keys open in the same place, so one at a time.
+  const openKey = () => {
+    keyOpen = !keyOpen;
+    extOpen = false;
+  };
+  const openExt = () => {
+    extOpen = !extOpen;
+    keyOpen = false;
+  };
   const fmtHoverDay = (iso: string) =>
     new Date(iso + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
   const fmtShortDay = fmtShortDate;
@@ -603,8 +626,8 @@
 
     const markers: SeriesMarker<Time>[] = [];
 
-    if (showAlerts) {
-      const { climax, tier } = parabolicAlerts(bars);
+    if (ext) {
+      const { climax, tier } = ext;
       bars.forEach((b, i) => {
         const time = b.time as unknown as Time;
         if (climax[i]) {
@@ -1053,7 +1076,7 @@
 </script>
 
 <div class="chart-wrap">
-  <div class="legend" class:with-reset={viewMoved}>
+  <div class="legend" class:with-reset={viewMoved} bind:clientHeight={legendH}>
     <span class="leg" style="color:#a855f7">── EMA 9</span>
     <span class="leg" style="color:#22c55e">── EMA 20</span>
     <span class="leg" style="color:#3b82f6">── MA 50</span>
@@ -1061,8 +1084,19 @@
     {#if apsPane}
       <span class="leg" style="color:#39ff14">▮ APS</span>
     {/if}
-    {#if showAlerts}
-      <span class="leg" style="color:#9C27B0">● Extended</span>
+    {#if ext}
+      <button class="bg-chip" class:on={extOpen} aria-expanded={extOpen} title="What the dots and the C mean" onclick={openExt}>
+        <span class="ext-dots" aria-hidden="true">
+          {#each EXTENDED_STEPS as s (s.min)}<i style:background={s.color}></i>{/each}
+        </span>
+        Extended
+        {#if ext.now}
+          <span class="bg-now ext-now"
+            >Now {#if ext.now.step}<i style:background={ext.now.step.color}></i>{/if}<b>{fmtMultiple(ext.now.reading)}</b></span
+          >
+        {/if}
+        <span class="bg-i" aria-hidden="true">ⓘ</span>
+      </button>
     {/if}
     {#if bg}
       <button class="bg-chip" class:on={keyOpen} aria-expanded={keyOpen} title="What the background colours mean" onclick={openKey}>
@@ -1082,8 +1116,8 @@
       {/each}
     </div>
   {/if}
-  {#if bg && hoverPaint && !keyOpen}
-    <div class="bg-readout" aria-live="polite">
+  {#if bg && hoverPaint && !keyOpen && !extOpen}
+    <div class="bg-readout" style:top="{underLegend}px" aria-live="polite">
       <em>{fmtHoverDay(hoverPaint.bar.time)} · {hoverPaint.bar.close.toFixed(2)}</em>
       <span class="bg-name">{bg.name} ·</span>
       {#if hoverPaint.span}
@@ -1098,8 +1132,46 @@
       {/if}
     </div>
   {/if}
+  {#if ext && hoverExt && !keyOpen && !extOpen}
+    <div class="bg-readout ext-readout" style:top="{underLegend + (bg ? 24 : 0)}px" aria-live="polite">
+      {#if !bg}<em>{fmtHoverDay(hoverExt.time)} · {hoverExt.close.toFixed(2)}</em>{/if}
+      <span class="bg-name">Extended ·</span>
+      <i class:none={!hoverExt.step} style:background={hoverExt.step?.color}></i><b>{fmtMultiple(hoverExt.reading)}</b>
+      {#if hoverExt.climax}<span class="ext-c"><b>C</b> climax {ext.noun}</span>{/if}
+      <span>{readingText(hoverExt.reading, ext.noun)}</span>
+    </div>
+  {/if}
+  {#if ext && extOpen}
+    <div class="bg-key ext-key" style:top="{underLegend}px" style:max-height="calc(100% - {underLegend + 8}px)" role="dialog" aria-label="Extended key">
+      <div class="bg-key-head">
+        <b>Extended</b>
+        <button class="bg-key-x" aria-label="Close" onclick={() => (extOpen = false)}>×</button>
+      </div>
+      <p>{extendedAbout(ext.noun)}</p>
+      {#if ext.now}
+        <div class="bg-key-now ext-key-now">
+          <i class:none={!ext.now.step} style:background={ext.now.step?.color}></i>
+          Now: {fmtMultiple(ext.now.reading)}{ext.now.step ? `, in the ${ext.now.step.label} step` : ", not extended"}
+        </div>
+      {/if}
+      {#each EXTENDED_STEPS as s (s.min)}
+        {@const n = ext.counts.get(s.min) ?? 0}
+        <div class="bg-key-row">
+          <i style:background={s.color}></i>
+          <div class="ext-step"><b>{s.label}</b><span>{s.rule}</span></div>
+          <em>{n} {ext.noun}{n === 1 ? "" : "s"}</em>
+        </div>
+      {/each}
+      <div class="bg-key-row">
+        <strong class="ext-mark" aria-hidden="true">C</strong>
+        <div><b>C with a red arrow</b><span>{climaxRule(ext.noun)}</span></div>
+        <em>{ext.climaxes} {ext.noun}{ext.climaxes === 1 ? "" : "s"}</em>
+      </div>
+      <div class="bg-key-foot">No dot: under 7×. Counted over the {ext.bars} {ext.noun}s loaded.</div>
+    </div>
+  {/if}
   {#if bg && keyOpen}
-    <div class="bg-key" role="dialog" aria-label="{bg.name} key">
+    <div class="bg-key" style:top="{underLegend}px" style:max-height="calc(100% - {underLegend + 8}px)" role="dialog" aria-label="{bg.name} key">
       <div class="bg-key-head">
         <b>{bg.name}</b>
         <button class="bg-key-x" aria-label="Close" onclick={() => (keyOpen = false)}>×</button>
@@ -1279,7 +1351,6 @@
   }
   .bg-readout {
     position: absolute;
-    top: 26px;
     left: 10px;
     right: 70px;
     z-index: 4;
@@ -1321,11 +1392,9 @@
   }
   .bg-key {
     position: absolute;
-    top: 26px;
     left: 10px;
     z-index: 6;
     width: min(440px, calc(100% - 80px));
-    max-height: calc(100% - 34px);
     overflow-y: auto;
     padding: 10px 12px 8px;
     background: #fff;
@@ -1390,6 +1459,73 @@
     margin-top: 4px;
     font-size: var(--text-2xs);
     color: rgba(12, 13, 16, 0.45);
+  }
+  /* The Extended marks' chip, hover line and key: the background's, with
+     round swatches like the dots themselves. */
+  .ext-dots {
+    display: inline-flex;
+    gap: 2px;
+    margin-left: 2px;
+  }
+  .ext-dots i,
+  .ext-now i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .ext-now {
+    align-items: center;
+  }
+  .ext-now b {
+    color: var(--text);
+  }
+  .ext-readout i,
+  .ext-key i {
+    border-radius: 50%;
+  }
+  /* Only as wide as its text: marks can sit right under it. */
+  .ext-readout {
+    right: auto;
+    max-width: calc(100% - 80px);
+  }
+  .ext-readout span {
+    flex: none;
+  }
+  .ext-readout span:last-child {
+    flex: 0 1 auto;
+  }
+  .ext-c b,
+  .ext-mark {
+    color: #d92d2d;
+    font-weight: var(--weight-bold, 700);
+  }
+  .ext-mark {
+    flex: none;
+    width: 12px;
+    text-align: center;
+  }
+  .ext-key-now {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(12, 13, 16, 0.05);
+    color: var(--text);
+  }
+  .ext-key-now i {
+    flex: none;
+    width: 10px;
+    height: 10px;
+  }
+  .ext-key-now i.none {
+    border: 1px dashed rgba(12, 13, 16, 0.3);
+  }
+  .bg-key-row .ext-step {
+    display: flex;
+    gap: 8px;
+  }
+  .bg-key-row .ext-step b {
+    flex: none;
+    width: 76px;
   }
   .leg {
     font-size: var(--text-2xs);

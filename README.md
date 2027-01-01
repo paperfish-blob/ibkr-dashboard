@@ -280,6 +280,28 @@ It splits the index into phases, and every day after MA 200 exists gets one.
 - It always uses daily closes. On the weekly chart each week takes the phase
   of its last day.
 
+## Extended marks (the dots and the C)
+
+The dots and the red **C** arrow above the candles show how far a price has
+run above its MA 50, counted in its own normal swings: % above MA 50 ÷ ATR(14)
+as a % of price, from each day's high. It's a port of a TradingView script,
+colours included, so red is the lowest step, not a warning.
+
+| Mark | When |
+|---|---|
+| Red dot | 7 to 8× |
+| Bright green dot | 8 to 10× |
+| Green dot | 10 to 12× |
+| Purple dot | 12× or more |
+| C with a red arrow | Climax day: 5× or more, closed higher than the day before, and open to close beat the 20-day average range |
+
+- The **Extended** chip in the legend says where the price is now, for example
+  "Now 9.4×". Clicking it opens the key: each mark, its rule and how many of
+  the loaded days have it.
+- Hovering a day shows its figure under the legend. On a QQQ chart with a
+  background, that line comes second and only on days with a mark.
+- On the weekly chart all of it is worked out on weeks.
+
 ### ADR% in the Positions table
 
 **ADR%**, before ABV/50, is the stock's average daily range when you opened
@@ -895,6 +917,7 @@ frontend/
   src/lib/components/PositionsBrowser.svelte   the Positions table with its side panel, for any page
   src/lib/positionSearch.ts               the table's search: symbol, journal tags, note
   src/lib/chartBackgrounds.ts            chart backgrounds (Index MA Trend, Market Phases) for the Background menu
+  src/lib/extended.ts                    words and counts for the Extended marks (dots and C): chip, key, hover line
   src/lib/marketPhases.ts                Market Phases, ported from its TradingView script
   src/lib/qqqAtEntry.ts                  QQQ's MA trend and phase on a day, for the table's QQQ columns
   src/lib/adr.ts, components/AdrCell.svelte  ADR% before entry: loading it, and the table's cell

@@ -81,6 +81,14 @@ export const PARABOLIC_COLORS: Record<number, string> = {
   12: "#9C27B0", // color.purple
 };
 
+/** How stretched one bar is: % above its 50MA (negative below it), its ATR as a % of price,
+ *  and the first over the second. */
+export interface ExtendedReading {
+  multiple: number;
+  abovePct: number;
+  atrPct: number;
+}
+
 /**
  * "Overlay Extended / Parabolic Alert" — ported from the TradingView script.
  *
@@ -88,12 +96,14 @@ export const PARABOLIC_COLORS: Record<number, string> = {
  * atrMultiple = (% above MA50) / (ATR as % of price). A name 20% above its 50MA is ordinary
  * if it swings 4% a day and parabolic if it swings 1%.
  *
- * Returns two arrays rather than one merged value, because a single bar can be both a climax
- * bar and an extended one and the script plots them as two independent plotshapes.
+ * Returns climax and tier apart rather than one merged value, because a single bar can be both
+ * a climax bar and an extended one and the script plots them as two independent plotshapes.
  *
  *   climax — the "C" label: atrMultiple >= 5, an open-to-close spread wider than the 20-day
  *            average range, and an up close. An exhaustion bar.
  *   tier   — the coloured circle's threshold, or null for none.
+ *   reading — what both were decided on, for the chart's key and hover line (lib/extended);
+ *            null until the 50MA and ATR exist.
  *
  * The 5..7 band is intentionally absent from `tier`. The script's circle fires at >= 5, but
  * circleColor is only ever assigned at >= 7 — below that it stays na, and color.new(na, 20)
@@ -110,7 +120,7 @@ export const PARABOLIC_COLORS: Record<number, string> = {
 export function parabolicAlerts(
   bars: OHLCVBar[],
   today: string = new Date().toISOString().slice(0, 10),
-): { climax: boolean[]; tier: (number | null)[] } {
+): { climax: boolean[]; tier: (number | null)[]; reading: (ExtendedReading | null)[] } {
   const closes = bars.map((b) => b.close);
   const atr = calcATR(bars, 14);
   const ma50 = calcSMA(closes, 50);
@@ -119,6 +129,7 @@ export function parabolicAlerts(
 
   const climax = new Array<boolean>(bars.length).fill(false);
   const tier = new Array<number | null>(bars.length).fill(null);
+  const reading = new Array<ExtendedReading | null>(bars.length).fill(null);
 
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i];
@@ -134,7 +145,9 @@ export function parabolicAlerts(
     // Infinity and light up every tier at once.
     if (atrPct <= 0) continue;
 
-    const atrMultiple = ((price - m50) / m50) * 100 / atrPct;
+    const abovePct = ((price - m50) / m50) * 100;
+    const atrMultiple = abovePct / atrPct;
+    reading[i] = { multiple: atrMultiple, abovePct, atrPct };
 
     const adr = avgDailyRange[i];
     if (
@@ -154,7 +167,7 @@ export function parabolicAlerts(
     else if (atrMultiple >= 7) tier[i] = 7;
   }
 
-  return { climax, tier };
+  return { climax, tier, reading };
 }
 
 /**
