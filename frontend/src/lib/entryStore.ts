@@ -4,7 +4,7 @@ import type { IsoDate, Position } from "$lib/api";
 /**
  * Values the backend works out from a stock's prices around each position's
  * entry (ADR%: lib/adr, Extended: lib/extendedAtEntry), for the Positions
- * table. Asked for a few symbols at a time, the newest entries first, so the
+ * table and Positions Stats. Asked for a few symbols at a time, the newest entries first, so the
  * top of the table fills in first, and kept for the session. Only positions
  * not known yet are asked for.
  */
@@ -86,6 +86,44 @@ export function entryStore<I extends { symbol: string; date: IsoDate }, V>(
 
   return { values: { subscribe: values.subscribe }, failed: { subscribe: failedSymbols.subscribe }, ensure };
 }
+
+/** Positions split by whether their value is known: those with one, and how
+ *  many have none (a carry-in, a currency, or no such prices at Yahoo), are
+ *  still loading, or couldn't be asked about. */
+export interface EntrySplit {
+  known: { p: Position; value: number }[];
+  none: number;
+  loading: number;
+  failed: number;
+}
+export function splitByEntry<V>(
+  positions: Position[],
+  keyOf: (p: Position) => string,
+  values: Map<string, V | null>,
+  failed: Set<string>,
+  numberOf: (v: V) => number | null,
+): EntrySplit {
+  const out: EntrySplit = { known: [], none: 0, loading: 0, failed: 0 };
+  for (const p of positions) {
+    const v = hasEntryPrices(p) ? values.get(keyOf(p)) : null;
+    const value = v === null || v === undefined ? v : numberOf(v);
+    if (typeof value === "number") out.known.push({ p, value });
+    else if (value === null) out.none++;
+    else if (failed.has(p.symbol)) out.failed++;
+    else out.loading++;
+  }
+  return out;
+}
+
+/** A Positions Stats range of values: from `lo` up to the next one's. */
+export interface EntryRange {
+  lo: number;
+  name: string;
+  /** No bar when it has no positions. */
+  hideEmpty?: boolean;
+}
+/** The range a value falls in, by its place in `ranges`. */
+export const rangeOf = (ranges: EntryRange[], value: number): number => ranges.findLastIndex((r) => value >= r.lo);
 
 /** A symbol's value now, asked for when its tooltip opens and kept a while:
  *  long enough for hovering about, not past the next close. */

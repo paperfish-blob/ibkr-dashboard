@@ -548,6 +548,19 @@ groups the same positions by the stock's
 - It follows the year, the symbols and the filters. Positions without an
   ADR% are left out, with a line saying how many.
 
+### Results by Extended
+
+The card under it asks whether you do better buying early or late in a run.
+It groups the same positions by how
+[extended](#extended-in-the-positions-table) the stock was the day before you
+opened them: 0 to 2×, 2 to 4×, 4 to 5×, 5 to 7×, 7 to 9×, 9 to 11×, and 11× or
+more (a stock at exactly 4× is in 4 to 5×). Stocks that were under their MA 50
+get a bar of their own, **Below MA 50**, which is hidden when there are none.
+
+It works like the ADR% card: the same rows, medians on top, and a click lists
+a bar's positions. Positions without an Extended value are left out, with a
+line saying how many: it needs 50 trading days of prices before the entry.
+
 ### By QQQ market phase
 
 Under that, **Win rate, Realized P&L and positions in each market
@@ -953,7 +966,9 @@ frontend/
   src/routes/positions/stats/     Positions Stats: the return histogram and phase card, with the Positions filters
   src/lib/components/NewPerDay.svelte     Positions Stats' card: P&L by order in the day, by how busy it was, and by month
   src/lib/components/AdrRanges.svelte     Positions Stats' card: results by the stock's ADR% before entry
-  src/lib/components/PnlBars.svelte       P&L bars with a table under them, for the two cards above
+  src/lib/components/ExtendedRanges.svelte  Positions Stats' card: results by how extended the stock was before entry
+  src/lib/components/EntryRanges.svelte   what those two share: the card, its ranges and medians
+  src/lib/components/PnlBars.svelte       P&L bars with a table under them, for the three cards above
   src/lib/components/PhaseMonthly.svelte  Positions Stats' card: win rate, P&L and positions per month by QQQ phase
   src/routes/positions/simulate/  Positions Simulate: resize positions by rule and see the P&L
   src/lib/simulate.ts                     the simulator's maths: sizes, overlaps, totals, drawdown, capital

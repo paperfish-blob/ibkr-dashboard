@@ -22,7 +22,7 @@
    * Won · lost, Win rate, Avg R:R and Per position, then a page's own rows
    * (`rows`). Gains go up from the zero line, losses down. Clicking a bar
    * picks it (onSelect); clicking it again lets go. New positions per day and
-   * Results by ADR% both draw with it.
+   * EntryRanges draw with it.
    */
   import { fmtMoneyWhole, toneOf } from "$lib/format";
   import { avgRR, winRateOf } from "$lib/simulate";

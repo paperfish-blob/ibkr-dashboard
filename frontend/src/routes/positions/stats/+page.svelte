@@ -14,7 +14,8 @@
    * day's 1st, 2nd, 3rd... do, or days with 1, 2, 3... of them
    * (statsDayView), always by entry day and by the order before filtering
    * (lib/dayOrder).
-   * Then AdrRanges: the results by the stock's ADR% before the entry.
+   * Then AdrRanges and ExtendedRanges: the results by the stock's ADR%
+   * before the entry, and by how far it was above its MA 50.
    * Then PhaseMonthly: win rate, P&L and positions per month for each
    * QQQ market phase, the phase either as it looked on the day or as drawn
    * today (statsPhaseView).
@@ -45,9 +46,18 @@
   import CarryInToggle from "$lib/components/CarryInToggle.svelte";
   import ReturnHistogram, { binIsLoss, binLabel, binOf, type ReturnItem } from "$lib/components/ReturnHistogram.svelte";
   import AdrRanges from "$lib/components/AdrRanges.svelte";
+  import ExtendedRanges from "$lib/components/ExtendedRanges.svelte";
   import NewPerDay from "$lib/components/NewPerDay.svelte";
   import PhaseMonthly, { inPick, type PhasePick } from "$lib/components/PhaseMonthly.svelte";
-  import { ADR_RANGES, adrAtEntry, adrFailed, adrRangeOf, ensureAdr, splitByAdr } from "$lib/adr";
+  import { ADR_RANGES, adrAtEntry, adrFailed, ensureAdr, splitByAdr } from "$lib/adr";
+  import { rangeOf } from "$lib/entryStore";
+  import {
+    ensureExtended,
+    EXTENDED_RANGES,
+    extendedAtEntry,
+    extendedFailed,
+    splitByExtended,
+  } from "$lib/extendedAtEntry";
   import { dayPickLabel, dayPlaces, inDayPick, type DayPick } from "$lib/dayOrder";
   import { fmtMonthLong } from "$lib/monthAxis";
   import { MARKET_PHASES, zoneOf } from "$lib/chartBackgrounds";
@@ -120,9 +130,11 @@
   let dayPick = $state<DayPick | null>(null);
   /** A range of ADR_RANGES. */
   let adrPick = $state<number | null>(null);
+  /** A range of EXTENDED_RANGES. */
+  let extPick = $state<number | null>(null);
   /** One chart's bar is picked at a time. */
   function clearPicks() {
-    selectedBin = phasePick = dayPick = adrPick = null;
+    selectedBin = phasePick = dayPick = adrPick = extPick = null;
   }
   if (browser) handleReset(page.url);
   afterNavigate(({ to }) => {
@@ -163,6 +175,7 @@
   // In ADR only the histogram leaves out the ones without an ADR%: the
   // other cards still count them.
   $effect(() => ensureAdr(counted));
+  $effect(() => ensureExtended(counted));
   const what = $derived(WHAT[$statsFilter]);
 
   const symbolCounts = $derived.by(() => {
@@ -194,10 +207,11 @@
   // The outlines before filtering are measured with the same 1R.
   const oneR = $derived(averageLoss(shown));
   const adrSplit = $derived(splitByAdr(shown, $adrAtEntry, $adrFailed));
+  const extSplit = $derived(splitByExtended(shown, $extendedAtEntry, $extendedFailed));
   const openInAdr = $derived($statsUnit === "adr" ? adrSplit.known.filter(({ p }) => p.is_open).length : 0);
   function measure(list: typeof shown): ReturnItem[] {
     if ($statsUnit === "adr")
-      return splitByAdr(list, $adrAtEntry, $adrFailed).known.flatMap(({ p, adr }) => {
+      return splitByAdr(list, $adrAtEntry, $adrFailed).known.flatMap(({ p, value: adr }) => {
         const ret = positionReturn(p);
         return ret === null ? [] : [{ p, v: ret / adr }];
       });
@@ -221,7 +235,10 @@
 
   // The picked bar's positions, newest first as the API sends them.
   const selected = $derived.by(() => {
-    if (adrPick !== null) return adrSplit.known.filter((x) => adrRangeOf(x.adr) === adrPick).map((x) => x.p);
+    if (adrPick !== null)
+      return adrSplit.known.filter((x) => rangeOf(ADR_RANGES, x.value) === adrPick).map((x) => x.p);
+    if (extPick !== null)
+      return extSplit.known.filter((x) => rangeOf(EXTENDED_RANGES, x.value) === extPick).map((x) => x.p);
     if (dayPick) {
       const pick = dayPick;
       return shown.filter((p) => inDayPick(p, pick, places));
@@ -234,10 +251,15 @@
       ? []
       : items.filter((it) => binOf(it.v, $statsUnit) === selectedBin).map((it) => it.p);
   });
-  /** The picked bar's name, for the two cards whose chip is plain. */
-  const pickLabel = $derived(
-    adrPick !== null ? `ADR% ${ADR_RANGES[adrPick].name.toLowerCase()}` : dayPick ? dayPickLabel(dayPick) : null,
-  );
+  /** The picked bar's name, for the cards whose chip is plain. */
+  const pickLabel = $derived.by(() => {
+    if (adrPick !== null) return `ADR% ${ADR_RANGES[adrPick].name.toLowerCase()}`;
+    if (extPick !== null) {
+      const { lo, name } = EXTENDED_RANGES[extPick];
+      return lo < 0 ? name : `Extended ${name}`;
+    }
+    return dayPick ? dayPickLabel(dayPick) : null;
+  });
   const pickZone = $derived(phasePick ? zoneOf(MARKET_PHASES, phasePick.phase ?? undefined) : null);
   function selectBin(bin: number | null) {
     clearPicks();
@@ -250,6 +272,10 @@
   function selectAdr(range: number | null) {
     clearPicks();
     adrPick = range;
+  }
+  function selectExt(range: number | null) {
+    clearPicks();
+    extPick = range;
   }
   function setDayView(view: StatsDayView) {
     if (view === $statsDayView) return;
@@ -367,6 +393,9 @@
 
     <div class="gap"></div>
     <AdrRanges split={adrSplit} {what} {currency} selected={adrPick} onSelect={selectAdr} />
+
+    <div class="gap"></div>
+    <ExtendedRanges split={extSplit} {what} {currency} selected={extPick} onSelect={selectExt} />
 
     <div class="gap"></div>
     <PhaseMonthly
